@@ -421,6 +421,8 @@ pub struct State {
     pub start_pins_expanded: bool,
     pub start_category: Option<smooth_core::start::Category>,
     pub start_folder: Option<String>,
+    /// Page-local rect of the card that opened the floating Start category/folder modal.
+    pub start_origin: Option<smooth_core::Rect>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -508,6 +510,7 @@ impl State {
             start_pins_expanded: false,
             start_category: None,
             start_folder: None,
+            start_origin: None,
             drafts: Default::default(),
             field: None,
             results: vec![],

@@ -1549,6 +1549,7 @@ impl App {
             What::Start => {
                 self.st.start_category = None;
                 self.st.start_folder = None;
+                self.st.start_origin = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
@@ -1619,6 +1620,7 @@ impl App {
         self.soft = false;
         self.st.start_category = None;
         self.st.start_folder = None;
+        self.st.start_origin = None;
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();

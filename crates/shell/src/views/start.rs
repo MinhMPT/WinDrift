@@ -2,7 +2,6 @@
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
-use smooth_core::color::Color;
 use smooth_core::config::{StartAppsView, StartStyle};
 use smooth_core::i18n::tr;
 use smooth_core::start::{collapse_folders, group_by_category_ranked, group_by_letter, Category, StartEntry};
@@ -166,6 +165,16 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     (640.0, (PAD + 48.0 + 12.0 + list + 10.0 + 40.0 + PAD).min(ctx.h - 24.0))
 }
 
+fn modal_key(st: &State) -> String {
+    if let Some(folder) = &st.start_folder {
+        format!("folder:{folder}")
+    } else if let Some(cat) = st.start_category {
+        format!("cat:{cat:?}")
+    } else {
+        String::new()
+    }
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let panel = ui.p.area();
@@ -206,36 +215,47 @@ pub fn draw(ui: &mut Ui) {
         }
     }
 
-    let overlay_open = win11(st) && (st.start_category.is_some() || st.start_folder.is_some());
-    if overlay_open {
-        // Floating Category/Folder overlay card centered over dimmed Start menu.
-        ui.p.fill(panel, 28.0, Color { r: 0.0, g: 0.0, b: 0.0, a: 0.48 });
-        ui.spot(panel, tr("Close"), 0.0, Act::StartCategory(None)).glow = None;
-        let card = overlay_card_rect(panel);
-        ui.p.fill(card, 20.0, c.solid.alpha(0.96));
-        ui.p.stroke(card, 20.0, 1.0, c.line);
-        let title = if let Some(folder) = &st.start_folder {
-            folder.clone()
-        } else if let Some(cat) = st.start_category {
-            tr(cat.name()).to_string()
-        } else {
-            String::new()
-        };
-        // Absorb clicks on empty space inside the card so they do not dismiss via the backdrop spot.
-        ui.spot(card, &title, 0.0, Act::None).glow = None;
-        let mut inner = card.inset(20.0, 14.0);
-        let mut head = inner.cut_top(42.0);
-        ui.icon_button(head.cut_right(32.0).center(30.0, 30.0), g::CLOSE, tr("Close"), Act::StartCategory(None));
-        if st.start_folder.is_some() && st.start_category.is_some() {
-            ui.icon_button(head.cut_left(30.0).center(28.0, 28.0), g::BACK, tr("Back"), Act::StartFolder(st.start_category, None));
-            head.cut_left(6.0);
-        }
-        ui.text(&title, head, 16.0, 600, c.text);
-        inner.cut_top(6.0);
-        ui.out.body = Some((inner, overlay_height(st)));
-    } else {
-        ui.out.body = Some((a, body_height(st, a.w)));
+    ui.out.body = Some((a, body_height(st, a.w)));
+    if win11(st) && (st.start_category.is_some() || st.start_folder.is_some()) {
+        ui.out.modal = Some(ModalSpec {
+            key: modal_key(st),
+            card: overlay_card_rect(panel),
+            origin: st.start_origin,
+            scrim: 0.48,
+            dismiss: Act::StartCategory(None),
+        });
     }
+}
+
+/// Floating Category / Folder modal card chrome in card-local coordinates.
+pub fn modal_draw(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let card = ui.p.area();
+    ui.p.fill(card, 20.0, c.solid.alpha(0.96));
+    ui.p.stroke(card, 20.0, 1.0, c.line);
+    let title = if let Some(folder) = &st.start_folder {
+        folder.clone()
+    } else if let Some(cat) = st.start_category {
+        tr(cat.name()).to_string()
+    } else {
+        String::new()
+    };
+    let mut inner = card.inset(20.0, 14.0);
+    let mut head = inner.cut_top(42.0);
+    ui.icon_button(head.cut_right(32.0).center(30.0, 30.0), g::CLOSE, tr("Close"), Act::StartCategory(None));
+    if st.start_folder.is_some() && st.start_category.is_some() {
+        ui.icon_button(head.cut_left(30.0).center(28.0, 28.0), g::BACK, tr("Back"), Act::StartFolder(st.start_category, None));
+        head.cut_left(6.0);
+    }
+    ui.text(&title, head, 16.0, 600, c.text);
+    inner.cut_top(6.0);
+    ui.out.body = Some((inner, overlay_height(st)));
+}
+
+/// Floating Category / Folder modal scrolled body.
+pub fn modal_body(ui: &mut Ui) {
+    let a = ui.p.area();
+    body_overlay(ui, a);
 }
 
 fn recent(st: &State) -> usize {
@@ -329,9 +349,6 @@ pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if win11(st) {
-        if st.start_category.is_some() || st.start_folder.is_some() {
-            return body_overlay(ui, a);
-        }
         return body_win11(ui, a);
     }
     ui.text(tr("Pinned"), a.cut_top(30.0).inset(6.0, 0.0), 13.0, 600, c.dim);
@@ -706,7 +723,7 @@ mod tests {
         assert!(body_out.spots.iter().any(|s| matches!(s.act, Act::StartPinsExpand)));
         assert!(body_out.spots.iter().any(|s| matches!(&s.act, Act::StartFolder(Some(Category::UtilitiesAndTools), Some(f)) if f == "WinRAR")));
 
-        // Open Utilities & Tools overlay -> shows WinRAR folder tile.
+        // Open Utilities & Tools overlay -> emits ModalSpec while keeping Start body underneath.
         st.start_category = Some(Category::UtilitiesAndTools);
         let mut ov_chrome = Out::default();
         chrome_layer
@@ -716,25 +733,47 @@ mod tests {
                 ov_chrome = ui.out;
             })
             .unwrap();
-        assert!(ov_chrome.spots.iter().any(|s| matches!(s.act, Act::StartCategory(None))));
-        let (ov_area, ov_h) = ov_chrome.body.unwrap();
+        let ov_spec = ov_chrome.modal.expect("modal spec must be emitted when category is open");
+        assert_eq!(ov_spec.key, "cat:UtilitiesAndTools");
+        assert!(matches!(ov_spec.dismiss, Act::StartCategory(None)));
+        assert_eq!(ov_chrome.body.unwrap().1, h_collapsed, "underlying Start body must stay alive with full height");
+        let mut modal_chrome = Out::default();
+        chrome_layer
+            .paint(ov_spec.card.w, ov_spec.card.h, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                modal_draw(&mut ui);
+                modal_chrome = ui.out;
+            })
+            .unwrap();
+        assert!(modal_chrome.spots.iter().any(|s| matches!(s.act, Act::StartCategory(None))));
+        let (ov_area, ov_h) = modal_chrome.body.unwrap();
         let mut ov_body = Out::default();
         body_layer
             .paint(ov_area.w, ov_h, 1.0, |p| {
                 let mut ui = Ui::new(p, &st, ctx);
-                body(&mut ui);
+                modal_body(&mut ui);
                 ov_body = ui.out;
             })
             .unwrap();
         assert!(ov_body.spots.iter().any(|s| matches!(&s.act, Act::StartFolder(Some(Category::UtilitiesAndTools), Some(f)) if f == "WinRAR")));
 
-        // Drill into WinRAR subfolder -> Back button present + all 3 WinRAR shortcuts shown.
+        // Drill into WinRAR subfolder -> modal key updates, Back button present + all 3 WinRAR shortcuts shown.
         st.start_folder = Some("WinRAR".into());
-        let mut sub_chrome = Out::default();
+        let mut sub_start = Out::default();
         chrome_layer
             .paint(pw, ph, 1.0, |p| {
                 let mut ui = Ui::new(p, &st, ctx);
                 draw(&mut ui);
+                sub_start = ui.out;
+            })
+            .unwrap();
+        let sub_spec = sub_start.modal.expect("modal spec must remain open for subfolder");
+        assert_eq!(sub_spec.key, "folder:WinRAR");
+        let mut sub_chrome = Out::default();
+        chrome_layer
+            .paint(sub_spec.card.w, sub_spec.card.h, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                modal_draw(&mut ui);
                 sub_chrome = ui.out;
             })
             .unwrap();
@@ -744,7 +783,7 @@ mod tests {
         body_layer
             .paint(sub_area.w, sub_h, 1.0, |p| {
                 let mut ui = Ui::new(p, &st, ctx);
-                body(&mut ui);
+                modal_body(&mut ui);
                 sub_body = ui.out;
             })
             .unwrap();

@@ -218,6 +218,8 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// Prevent dragging or reordering islands on the bar (apps remain reorderable).
+    pub lock_layout: bool,
 }
 
 impl Bar {
@@ -405,6 +407,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            lock_layout: false,
         }
     }
 }
@@ -611,6 +614,7 @@ mod tests {
     fn new_defaults_and_order_helpers() {
         let mut c = Config::default();
         assert!(!c.bar.pill_media);
+        assert!(!c.bar.lock_layout);
         assert_eq!(c.bar.pill_mode, PillMode::Dynamic);
         assert_eq!(c.bar.hover_speed, HoverSpeed::Windows);
         assert_eq!(c.search.start_style, StartStyle::Smooth);
@@ -636,6 +640,7 @@ mod tests {
         c.ai.antigravity_vscode = false;
         assert!(!c.ai.antigravity_enabled());
 
+        c.bar.lock_layout = true;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(saved, c);
     }

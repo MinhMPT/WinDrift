@@ -129,7 +129,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() && !self.st.cfg.bar.lock_layout => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -574,6 +574,9 @@ impl App {
         }
     }
     fn drag_island(&mut self, n: usize, i: Island, x: f32) {
+        if self.st.cfg.bar.lock_layout {
+            return;
+        }
         self.shown.held = Some((i, x));
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
@@ -709,6 +712,7 @@ impl App {
                 if !self.st.draft(f).is_empty() {
                     self.st.start_category = None;
                     self.st.start_folder = None;
+                    self.st.start_origin = None;
                 }
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 120);
@@ -740,6 +744,7 @@ impl App {
             }
             VK_ESCAPE if self.panel() == Some(&What::Start) && self.st.start_category.is_some() => {
                 self.st.start_category = None;
+                self.st.start_origin = None;
                 self.dirty |= topic::VIEW;
                 return;
             }

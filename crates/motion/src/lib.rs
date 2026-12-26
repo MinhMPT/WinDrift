@@ -176,6 +176,14 @@ impl Motion {
     pub fn switcher_ring(&self) -> Option<Spring> {
         self.spring(60.0, 1.0)
     }
+    /// Floating Start menu category/folder modal opening spring.
+    pub fn category_open(&self) -> Option<Spring> {
+        self.spring(20.0, 0.84)
+    }
+    /// Floating Start menu category/folder modal closing spring (no overshoot).
+    pub fn category_close(&self) -> Option<Spring> {
+        self.spring(26.0, 1.0)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }
@@ -300,5 +308,17 @@ mod tests {
         assert_eq!(fast.overshoot(), 0.0);
         assert!(fast.settle(0.01) < norm.settle(0.01) * 0.5, "fast={} norm={}", fast.settle(0.01), norm.settle(0.01));
         assert!(Motion { reduced: true, ..Default::default() }.switcher_ring().is_none());
+    }
+
+    #[test]
+    fn category_modal_springs_respect_reduced_and_calm() {
+        let reduced = Motion { reduced: true, ..Default::default() };
+        assert!(reduced.category_open().is_none());
+        assert!(reduced.category_close().is_none());
+        let calm = Motion { style: Style::Calm, ..Default::default() };
+        assert_eq!(calm.category_open().unwrap().zeta, 1.0);
+        assert_eq!(calm.category_close().unwrap().zeta, 1.0);
+        let normal = Motion::default();
+        assert_eq!(normal.category_close().unwrap().overshoot(), 0.0);
     }
 }

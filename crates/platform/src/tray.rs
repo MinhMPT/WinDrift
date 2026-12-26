@@ -163,6 +163,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
 struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
+    explorer_hwnd: isize,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -233,12 +234,21 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 if FindWindowW(w!("Shell_TrayWnd"), None).is_ok_and(|f| f != h) {
                     let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
+                let mut rebroadcast = false;
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
+                    let cur = explorer().map_or(0, id);
+                    if cur != 0 && cur != host.explorer_hwnd {
+                        host.explorer_hwnd = cur;
+                        rebroadcast = true;
+                    }
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
+                if rebroadcast {
+                    let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+                }
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
                 }
@@ -269,7 +279,7 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post }));
+        HOST.set(Some(Host { icons: vec![], post, explorer_hwnd: explorer().map_or(0, id) }));
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -417,5 +427,17 @@ mod tests {
         assert_eq!(parse(&[]), None);
         assert_eq!(parse(&[1; 40]), None);
         assert!(parse(&wire(ADD, 1, 0, "a")[..40]).is_some_and(|r| r.tip.is_empty()));
+    }
+    #[test]
+    fn duplicate_add_on_taskbar_created_updates_without_duplicating() {
+        let mut l = vec![];
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None);
+        assert_eq!(go(&mut l, wire(ADD, 1, NIF_MESSAGE.0 | NIF_TIP.0, "AutoClicker")), Some(true));
+        assert_eq!(l.len(), 1);
+        assert_eq!(go(&mut l, wire(ADD, 1, NIF_MESSAGE.0 | NIF_TIP.0, "AutoClicker v2")), Some(true));
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].tip, "AutoClicker v2");
+        assert_eq!(go(&mut l, wire(ADD, 1, NIF_MESSAGE.0 | NIF_TIP.0, "AutoClicker v2")), Some(false));
+        assert_eq!(l.len(), 1);
     }
 }

@@ -146,7 +146,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        // Changing Start view (Category / Grid / List) cross-fades only the body under the search bar.
+        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}:{:?}", st.cfg.search.start_style, st.cfg.search.apps_view)),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
@@ -236,6 +237,20 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
 }
 
+/// Chrome of a floating modal overlay declared by `draw`. Coordinates are card-local.
+pub fn modal_draw(ui: &mut Ui, w: &What) {
+    if *w == What::Start {
+        start::modal_draw(ui);
+    }
+}
+
+/// Scrolled body inside a floating modal overlay.
+pub fn modal_body(ui: &mut Ui, w: &What) {
+    if *w == What::Start {
+        start::modal_body(ui);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,5 +271,14 @@ mod tests {
         assert_eq!(change(&key(&st, &What::Quick(Quick::Main)), &key(&st, &What::Quick(Quick::Wifi))), Change::Page);
         assert_eq!(change(&key(&st, &What::Welcome(0)), &key(&st, &What::Welcome(1))), Change::Page);
         assert_eq!(change(&home, &key(&st, &What::Settings(Page::General))), Change::Page);
+
+        // Start view switches cross-fade content; opening/closing modal stays in place to keep scroll.
+        let s_cat = key(&st, &What::Start);
+        st.start_category = Some(smooth_core::start::Category::UtilitiesAndTools);
+        assert_eq!(change(&s_cat, &key(&st, &What::Start)), Change::InPlace);
+        st.start_folder = Some("WinRAR".into());
+        assert_eq!(change(&s_cat, &key(&st, &What::Start)), Change::InPlace);
+        st.cfg.search.apps_view = smooth_core::config::StartAppsView::List;
+        assert_eq!(change(&s_cat, &key(&st, &What::Start)), Change::Content);
     }
 }

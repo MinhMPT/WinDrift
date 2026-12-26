@@ -72,8 +72,8 @@ fn snap(win: isize) -> Rc<Snap> {
     SNAPS.with_borrow(|s| s.get(&win).cloned().unwrap_or_default())
 }
 
-// Numbers for places: the surface, whether it is the scrolled part, and which one in it.
-const GROUP: usize = 0x7ffff;
+// Numbers for places: the surface, which layer (chrome/body/modal), and the index in it.
+const GROUP: usize = 0xfffff;
 fn surface_no(s: Slot) -> usize {
     match s {
         Slot::Menu => 1,
@@ -83,11 +83,14 @@ fn surface_no(s: Slot) -> usize {
     }
 }
 fn encode(s: Slot, p: Place) -> usize {
-    let (body, n) = match p {
+    let (kind, n) = match p {
         Place::Chrome(n) => (0, n),
         Place::Body(n) => (1, n),
+        Place::ModalChrome(n) => (2, n),
+        Place::ModalBody(n) => (3, n),
+        Place::ModalScrim => (4, 0),
     };
-    surface_no(s) << 20 | body << 19 | (n & 0x3ffff)
+    surface_no(s) << 20 | kind << 17 | (n & 0x1ffff)
 }
 pub fn decode(id: usize) -> Option<(Slot, Place)> {
     let slot = match id >> 20 {
@@ -96,8 +99,16 @@ pub fn decode(id: usize) -> Option<(Slot, Place)> {
         3 => Slot::Pop,
         n => Slot::Bar(*Island::ALL.get(n.checked_sub(4)?)?),
     };
-    let n = id & 0x3ffff;
-    Some((slot, if id >> 19 & 1 == 1 { Place::Body(n) } else { Place::Chrome(n) }))
+    let n = id & 0x1ffff;
+    let place = match (id >> 17) & 0x7 {
+        0 => Place::Chrome(n),
+        1 => Place::Body(n),
+        2 => Place::ModalChrome(n),
+        3 => Place::ModalBody(n),
+        4 => Place::ModalScrim,
+        _ => return None,
+    };
+    Some((slot, place))
 }
 
 /// Copy what is shown now.
@@ -121,7 +132,7 @@ pub fn publish(a: &App) {
                 if field.is_some() && field == a.st.field {
                     out.focus = id;
                 }
-                let hidden = matches!(p, Place::Body(_)) && !f.page.in_view(r);
+                let hidden = matches!(p, Place::Body(_) | Place::ModalBody(_)) && !f.page.in_view(r);
                 out.nodes.push(Node {
                     id,
                     parent: group,
@@ -464,7 +475,7 @@ mod tests {
     fn numbers_lead_back_to_places() {
         let slots = [Slot::Menu, Slot::Sheet, Slot::Pop].into_iter().chain(Island::ALL.iter().map(|i| Slot::Bar(*i)));
         for s in slots {
-            for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900)] {
+            for p in [Place::Chrome(0), Place::Chrome(7), Place::Body(0), Place::Body(900), Place::ModalChrome(2), Place::ModalBody(15), Place::ModalScrim] {
                 assert_eq!(decode(encode(s, p)), Some((s, p)));
             }
         }

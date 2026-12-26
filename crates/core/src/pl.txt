@@ -576,3 +576,6 @@ Battery = Bateria
 Fully charged (100%) = W pełni naładowana (100%)
 remaining = pozostało
 Energy saver = Oszczędzanie energii
+Lock dock layout = Zablokuj układ paska
+Prevent dragging or reordering islands on the bar = Blokuje przeciąganie i zmianę kolejności wysp na pasku
+Unlock dock layout above to rearrange islands. = Odblokuj układ paska powyżej, aby zmienić kolejność wysp.

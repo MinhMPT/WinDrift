@@ -111,6 +111,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(if st.cfg.bar.lock_layout { g::CHECK } else { g::LOCK }, tr("Lock dock layout"), Act::Set(std::rc::Rc::new(|c| c.bar.lock_layout ^= true))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -258,5 +259,19 @@ mod tests {
             assert_ne!(item.glyph, QUESTION, "StartView items must be clickable, not headers");
             assert!(matches!(item.act, Act::Set(_)));
         }
+    }
+
+    #[test]
+    fn bar_menu_toggles_lock_dock_layout() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        let unlocked = items(&st, 0, &Menu::Bar);
+        let row = unlocked.iter().flatten().find(|x| x.label == "Lock dock layout").expect("Lock dock layout missing in Menu::Bar");
+        assert_eq!(row.glyph, g::LOCK);
+        assert!(matches!(row.act, Act::Set(_)));
+        st.cfg.bar.lock_layout = true;
+        let locked = items(&st, 0, &Menu::Bar);
+        let row = locked.iter().flatten().find(|x| x.label == "Lock dock layout").unwrap();
+        assert_eq!(row.glyph, g::CHECK);
     }
 }

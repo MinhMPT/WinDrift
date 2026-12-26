@@ -153,12 +153,24 @@ impl PartialEq for Drawn {
     }
 }
 
+/// A floating modal card drawn inside a panel above its dimmed scrim.
+#[derive(Clone)]
+pub struct ModalSpec {
+    pub key: String,
+    pub card: Rect,
+    pub origin: Option<Rect>,
+    pub scrim: f32,
+    pub dismiss: Act,
+}
+
 /// Everything a view declares besides what it paints.
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// Optional floating modal overlay hosted by the compositor above the panel.
+    pub modal: Option<ModalSpec>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,

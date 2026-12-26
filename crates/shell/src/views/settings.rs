@@ -246,7 +246,13 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar (including the menu pill) or use the arrows below."));
+            l.toggle(tr("Lock dock layout"), tr("Prevent dragging or reordering islands on the bar"), cfg.bar.lock_layout, |c| c.bar.lock_layout ^= true);
+            let locked = cfg.bar.lock_layout;
+            l.note(if locked {
+                tr("Unlock dock layout above to rearrange islands.")
+            } else {
+                tr("Drag islands along the bar (including the menu pill) or use the arrows below.")
+            });
             let order = &cfg.bar.order;
             let preset = |label: &'static str, seq: &'static [Island]| -> (&'static str, bool, Act) {
                 (label, false, Act::Set(Rc::new(move |c: &mut Config| c.bar.apply_order_preset(seq))))
@@ -261,7 +267,12 @@ fn rows(l: &mut List, p: Page) {
             if !l.dry {
                 let cols = pr.columns(presets.len(), 6.0);
                 for (r, (label, _, act)) in cols.into_iter().zip(presets) {
-                    l.ui.button(r, None, label, Kind::Normal, act);
+                    if locked {
+                        l.ui.p.fill(r, 11.0, l.ui.c.card);
+                        l.ui.center(label, r.inset(8.0, 0.0), 13.0, 600, l.ui.c.faint);
+                    } else {
+                        l.ui.button(r, None, label, Kind::Normal, act);
+                    }
                 }
             }
             for (idx, &i) in order.iter().enumerate() {
@@ -269,15 +280,21 @@ fn rows(l: &mut List, p: Page) {
                 let sub = if i == Island::Tray && cfg.bar.tray_pins.is_empty() { tr("Hidden until a tray icon is pinned") } else { "" };
                 let r = l.card(title, sub, 76.0);
                 if let Some(r) = r {
-                    let mut q = r.inset(ROW_PAD, 0.0);
-                    let right = q.cut_right(32.0).center(30.0, 30.0);
-                    q.cut_right(6.0);
-                    let left = q.cut_right(32.0).center(30.0, 30.0);
-                    if idx > 0 {
-                        l.ui.icon_button(left, g::LEFT, tr("Move left"), Act::Set(Rc::new(move |c| c.bar.move_island(i, -1)))).detail = title.into();
-                    }
-                    if idx + 1 < order.len() {
-                        l.ui.icon_button(right, g::RIGHT, tr("Move right"), Act::Set(Rc::new(move |c| c.bar.move_island(i, 1)))).detail = title.into();
+                    if locked {
+                        let mut q = r.inset(ROW_PAD, 0.0);
+                        let icon_r = q.cut_right(32.0).center(28.0, 28.0);
+                        l.ui.p.icon(g::LOCK, icon_r, 13.0, l.ui.c.faint);
+                    } else {
+                        let mut q = r.inset(ROW_PAD, 0.0);
+                        let right = q.cut_right(32.0).center(30.0, 30.0);
+                        q.cut_right(6.0);
+                        let left = q.cut_right(32.0).center(30.0, 30.0);
+                        if idx > 0 {
+                            l.ui.icon_button(left, g::LEFT, tr("Move left"), Act::Set(Rc::new(move |c| c.bar.move_island(i, -1)))).detail = title.into();
+                        }
+                        if idx + 1 < order.len() {
+                            l.ui.icon_button(right, g::RIGHT, tr("Move right"), Act::Set(Rc::new(move |c| c.bar.move_island(i, 1)))).detail = title.into();
+                        }
                     }
                 }
             }

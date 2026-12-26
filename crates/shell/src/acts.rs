@@ -85,15 +85,38 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::StartCategory(cat) => {
+                if cat.is_some() && self.st.start_category.is_none() && self.st.start_folder.is_none() {
+                    self.st.start_origin = self
+                        .screens
+                        .iter()
+                        .find(|s| s.m.id == at.monitor)
+                        .and_then(|s| s.surface(at.slot))
+                        .map(|s| at.from.offset(-s.rect.x, -s.rect.y))
+                        .filter(|r| r.w > 1.0 && r.h > 1.0);
+                } else if cat.is_none() {
+                    self.st.start_origin = None;
+                }
                 self.st.start_category = cat;
                 self.st.start_folder = None;
                 self.dirty |= topic::VIEW;
             }
             Act::StartFolder(cat, folder) => {
+                if (cat.is_some() || folder.is_some()) && self.st.start_category.is_none() && self.st.start_folder.is_none() {
+                    self.st.start_origin = self
+                        .screens
+                        .iter()
+                        .find(|s| s.m.id == at.monitor)
+                        .and_then(|s| s.surface(at.slot))
+                        .map(|s| at.from.offset(-s.rect.x, -s.rect.y))
+                        .filter(|r| r.w > 1.0 && r.h > 1.0);
+                }
                 if cat.is_some() {
                     self.st.start_category = cat;
                 }
                 self.st.start_folder = folder;
+                if self.st.start_category.is_none() && self.st.start_folder.is_none() {
+                    self.st.start_origin = None;
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::Uninstall(id) => {
@@ -502,6 +525,7 @@ impl App {
         self.record_app_use(&id, 1.0);
         self.st.start_category = None;
         self.st.start_folder = None;
+        self.st.start_origin = None;
         self.expect();
         self.close(false);
         self.starts(&id);

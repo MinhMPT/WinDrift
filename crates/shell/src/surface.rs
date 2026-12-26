@@ -42,6 +42,9 @@ pub fn px(r: Rect, k: f32) -> Rect {
 pub enum Place {
     Chrome(usize),
     Body(usize),
+    ModalChrome(usize),
+    ModalBody(usize),
+    ModalScrim,
 }
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
@@ -80,7 +83,7 @@ impl Body {
         host.Children()?.InsertAtTop(&clip)?;
         Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
     }
-    fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
+    fn paint(&mut self, cx: &Cx, w: &What, modal: bool, again: bool) -> Result<()> {
         let k = cx.scale;
         let last = ((self.total / TILE).ceil() as i32 - 1).max(0);
         let from = (((self.scroll - TILE * 0.5) / TILE).floor() as i32).clamp(0, last);
@@ -108,7 +111,11 @@ impl Body {
             l.paint(self.area.w, h, k, |p| {
                 p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
                     let mut ui = Ui::new(p, cx.st, cx.ctx);
-                    views::body(&mut ui, w);
+                    if modal {
+                        views::modal_body(&mut ui, w);
+                    } else {
+                        views::body(&mut ui, w);
+                    }
                     *out = ui.out;
                 })
             })?;
@@ -153,16 +160,16 @@ impl Body {
         Ok(())
     }
     /// Scroll no further than it takes to see all of `r`.
-    fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
+    fn show(&mut self, cx: &Cx, w: &What, modal: bool, r: Rect) -> Result<()> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         // Clear of the edges, where everything fades. At the top the heading above it comes along.
         const EDGE: f32 = 24.0;
         if r.y < 60.0 {
-            self.go(cx, w, 0.0, spring)
+            self.go(cx, w, modal, 0.0, spring)
         } else if r.y - EDGE < self.scroll {
-            self.go(cx, w, r.y - EDGE, spring)
+            self.go(cx, w, modal, r.y - EDGE, spring)
         } else if r.bottom() + EDGE > self.scroll + self.area.h {
-            self.go(cx, w, r.bottom() + EDGE - self.area.h, spring)
+            self.go(cx, w, modal, r.bottom() + EDGE - self.area.h, spring)
         } else {
             Ok(())
         }
@@ -177,13 +184,13 @@ impl Body {
         self.thumb.SetSize(Vector2 { X: (3.0 * k).round(), Y: h * k })?;
         glide(&self.thumb, ((self.area.w - 4.0) * k).round(), y * k, spring)
     }
-    fn go(&mut self, cx: &Cx, w: &What, to: f32, spring: Option<Spring>) -> Result<()> {
+    fn go(&mut self, cx: &Cx, w: &What, modal: bool, to: f32, spring: Option<Spring>) -> Result<()> {
         let to = to.clamp(0.0, self.limit());
         if to == self.scroll {
             return Ok(());
         }
         self.scroll = to;
-        self.paint(cx, w, false)?;
+        self.paint(cx, w, modal, false)?;
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
@@ -195,11 +202,201 @@ impl Body {
         self.thumb.StartAnimation(h!("Opacity"), &a)
     }
     /// Begin where the page before this one had got to.
-    fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
+    fn resume(&mut self, cx: &Cx, w: &What, modal: bool, at: f32) -> Result<()> {
         self.scroll = at.clamp(0.0, self.limit());
-        self.paint(cx, w, false)?;
+        self.paint(cx, w, modal, false)?;
         glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
+    }
+}
+
+/// Floating modal card hosted directly inside a page above its dimmed scrim.
+struct Modal {
+    host: ContainerVisual,
+    scrim: SpriteVisual,
+    card_wrap: ContainerVisual,
+    chrome: Layer,
+    hover: Option<Frame>,
+    focus: Option<Frame>,
+    body: Option<Body>,
+    gone: Vec<(ContainerVisual, Visual, Instant)>,
+    card: Rect,
+    origin: Option<Rect>,
+    dismiss_spot: Spot,
+    key: String,
+    out: Out,
+}
+
+impl Modal {
+    fn new(cx: &Cx, parent: &ContainerVisual, page_px: Rect, page_logical: Rect, w: &What, spec: &crate::ui::ModalSpec) -> Result<Modal> {
+        let c = &cx.gfx.compositor;
+        let k = cx.scale;
+        let host = c.CreateContainerVisual()?;
+        host.SetSize(Vector2 { X: page_px.w, Y: page_px.h })?;
+        let scrim = c.CreateSpriteVisual()?;
+        scrim.SetSize(Vector2 { X: page_px.w, Y: page_px.h })?;
+        let col = Color { r: 0.0, g: 0.0, b: 0.0, a: spec.scrim };
+        scrim.SetBrush(&c.CreateColorBrushWithColor(smooth_compose::glass::ui_color(col))?)?;
+        host.Children()?.InsertAtTop(&scrim)?;
+
+        let cp = px(spec.card, k);
+        let card_wrap = c.CreateContainerVisual()?;
+        card_wrap.SetSize(Vector2 { X: cp.w, Y: cp.h })?;
+        card_wrap.SetCenterPoint(Vector3 { X: cp.w / 2.0, Y: cp.h / 2.0, Z: 0.0 })?;
+        card_wrap.SetOffset(Vector3 { X: cp.x, Y: cp.y, Z: 0.0 })?;
+        let chrome = cx.gfx.layer()?;
+        card_wrap.Children()?.InsertAtTop(&chrome.visual)?;
+        host.Children()?.InsertAtTop(&card_wrap)?;
+        parent.Children()?.InsertAtTop(&host)?;
+
+        let dismiss_spot = Spot {
+            r: rect(0.0, 0.0, page_logical.w, page_logical.h),
+            act: spec.dismiss.clone(),
+            alt: crate::state::Act::None,
+            label: smooth_core::i18n::tr("Close").to_string(),
+            detail: String::new(),
+            role: crate::ui::Role::Button,
+            glow: None,
+            value: 0.0,
+            tip: None,
+            drag: None,
+            take: None,
+            pic: None,
+        };
+        let mut m = Modal {
+            host,
+            scrim,
+            card_wrap,
+            chrome,
+            hover: None,
+            focus: None,
+            body: None,
+            gone: vec![],
+            card: spec.card,
+            origin: spec.origin,
+            dismiss_spot,
+            key: spec.key.clone(),
+            out: Out::default(),
+        };
+        m.paint(cx, w, false)?;
+
+        let open_time = cx.motion.content_in();
+        let open = cx.motion.category_open();
+        let (dx, dy) = match spec.origin {
+            Some(o) => (((o.cx() - spec.card.cx()) * 0.35).clamp(-90.0, 90.0) * k, ((o.cy() - spec.card.cy()) * 0.35).clamp(-90.0, 90.0) * k),
+            None => (0.0, 14.0 * k),
+        };
+        fade(&m.scrim, Some(0.0), 1.0, open_time, Duration::ZERO)?;
+        fade(&m.card_wrap, Some(0.0), 1.0, open_time, Duration::ZERO)?;
+        scale(&m.card_wrap, open.map(|_| 0.86), 1.0, open, Duration::ZERO)?;
+        go(&m.card_wrap, h!("Offset.X"), open.map(|_| cp.x + dx), cp.x, open, Duration::ZERO)?;
+        go(&m.card_wrap, h!("Offset.Y"), open.map(|_| cp.y + dy), cp.y, open, Duration::ZERO)?;
+        Ok(m)
+    }
+
+    fn paint(&mut self, cx: &Cx, w: &What, swap: bool) -> Result<()> {
+        let k = cx.scale;
+        let mut out = Out::default();
+        self.chrome.paint(self.card.w, self.card.h, k, |p| {
+            let mut ui = Ui::new(p, cx.st, cx.ctx);
+            views::modal_draw(&mut ui, w);
+            out = ui.out;
+        })?;
+        self.out = out;
+        match self.out.body {
+            Some((area, total)) => {
+                if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                    let was = self.body.take();
+                    let mut b = Body::new(cx, &self.card_wrap, area, total)?;
+                    if swap {
+                        b.scroll = 0.0;
+                        let into = cx.motion.content_in();
+                        fade(&b.clip, Some(0.0), 1.0, into, Duration::ZERO)?;
+                        if !into.is_zero() {
+                            let bp = px(area, k);
+                            b.clip.SetCenterPoint(Vector3 { X: bp.w / 2.0, Y: bp.h / 2.0, Z: 0.0 })?;
+                            zoom(&b.clip, Some(0.96), 1.0, into)?;
+                        }
+                        if let Some(old) = was {
+                            let out_t = cx.motion.content_out();
+                            fade(&old.clip, None, 0.0, out_t, Duration::ZERO)?;
+                            self.gone.push((self.card_wrap.clone(), old.clip.cast()?, Instant::now() + out_t));
+                        }
+                    } else if let Some(old) = was {
+                        let _ = self.card_wrap.Children().and_then(|c| c.Remove(&old.clip));
+                        b.scroll = old.scroll.clamp(0.0, b.limit());
+                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                    }
+                    b.mark(k, None)?;
+                    self.body = Some(b);
+                }
+                self.body.as_mut().unwrap().paint(cx, w, true, true)?;
+            }
+            None => {
+                if let Some(b) = self.body.take() {
+                    if swap {
+                        let out_t = cx.motion.content_out();
+                        fade(&b.clip, None, 0.0, out_t, Duration::ZERO)?;
+                        self.gone.push((self.card_wrap.clone(), b.clip.cast()?, Instant::now() + out_t));
+                    } else {
+                        let _ = self.card_wrap.Children().and_then(|c| c.Remove(&b.clip));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn resize_overlay(&mut self, page_px: Rect, page_logical: Rect, spec: &crate::ui::ModalSpec, k: f32) -> Result<()> {
+        self.host.SetSize(Vector2 { X: page_px.w, Y: page_px.h })?;
+        self.scrim.SetSize(Vector2 { X: page_px.w, Y: page_px.h })?;
+        self.dismiss_spot.r = rect(0.0, 0.0, page_logical.w, page_logical.h);
+        if self.card != spec.card {
+            self.card = spec.card;
+            let cp = px(spec.card, k);
+            self.card_wrap.SetSize(Vector2 { X: cp.w, Y: cp.h })?;
+            self.card_wrap.SetCenterPoint(Vector3 { X: cp.w / 2.0, Y: cp.h / 2.0, Z: 0.0 })?;
+            self.card_wrap.SetOffset(Vector3 { X: cp.x, Y: cp.y, Z: 0.0 })?;
+            if let Some(f) = self.hover.take() {
+                let _ = self.card_wrap.Children().and_then(|c| c.Remove(&f.visual));
+            }
+            if let Some(f) = self.focus.take() {
+                let _ = self.card_wrap.Children().and_then(|c| c.Remove(&f.visual));
+            }
+        }
+        Ok(())
+    }
+
+    fn close(self, cx: &Cx, parent: &ContainerVisual, gone: &mut Vec<(ContainerVisual, Visual, Instant)>) -> Result<()> {
+        let out = cx.motion.popover().mul_f32(0.85);
+        if out.is_zero() {
+            let _ = parent.Children().and_then(|c| c.Remove(&self.host));
+            return Ok(());
+        }
+        let k = cx.scale;
+        let cp = px(self.card, k);
+        let (dx, dy) = match self.origin {
+            Some(o) => (((o.cx() - self.card.cx()) * 0.25).clamp(-70.0, 70.0) * k, ((o.cy() - self.card.cy()) * 0.25).clamp(-70.0, 70.0) * k),
+            None => (0.0, 10.0 * k),
+        };
+        let close = cx.motion.category_close();
+        fade(&self.scrim, None, 0.0, out, Duration::ZERO)?;
+        fade(&self.card_wrap, None, 0.0, out, Duration::ZERO)?;
+        scale(&self.card_wrap, None, 0.88, close, Duration::ZERO)?;
+        go(&self.card_wrap, h!("Offset.X"), None, cp.x + dx, close, Duration::ZERO)?;
+        go(&self.card_wrap, h!("Offset.Y"), None, cp.y + dy, close, Duration::ZERO)?;
+        gone.push((parent.clone(), self.host.cast()?, Instant::now() + out));
+        Ok(())
+    }
+
+    fn tick(&mut self, now: Instant) -> Option<Instant> {
+        self.gone.retain(|(host, v, t)| {
+            if now >= *t {
+                let _ = host.Children().and_then(|c| c.Remove(v));
+            }
+            now < *t
+        });
+        self.gone.iter().map(|g| g.2).min()
     }
 }
 
@@ -232,6 +429,7 @@ pub struct Page {
     chrome: Layer,
     size: Rect,
     body: Option<Body>,
+    modal: Option<Modal>,
     hover: Option<Frame>,
     ring: Option<Frame>,
     focus: Option<Frame>,
@@ -261,6 +459,7 @@ impl Page {
             chrome,
             size: Rect::default(),
             body: None,
+            modal: None,
             hover: None,
             ring: None,
             focus: None,
@@ -291,7 +490,8 @@ impl Page {
 
     /// `at`: the glass' target in units of the interface. `swap`: another list under the same
     /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
-    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
+    /// Returns `true` when a floating modal opened, closed, or switched its content.
+    fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<bool> {
         let k = cx.scale;
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
@@ -301,6 +501,11 @@ impl Page {
             // These are as large as the page.
             for f in [self.hover.take(), self.ring.take(), self.focus.take()].into_iter().flatten() {
                 self.drop_part(&f.visual);
+            }
+            if let Some(m) = &mut self.modal {
+                m.host.SetSize(Vector2 { X: p.w, Y: p.h })?;
+                m.scrim.SetSize(Vector2 { X: p.w, Y: p.h })?;
+                m.dismiss_spot.r = rect(0.0, 0.0, at.w, at.h);
             }
         }
         let mut out = Out::default();
@@ -332,7 +537,7 @@ impl Page {
                     b.mark(k, None)?;
                     self.body = Some(b);
                 }
-                self.body.as_mut().unwrap().paint(cx, w, true)?;
+                self.body.as_mut().unwrap().paint(cx, w, false, true)?;
             }
             None => {
                 if let Some(b) = self.body.take() {
@@ -344,12 +549,56 @@ impl Page {
                 }
             }
         }
+        let modal_changed = self.sync_modal(cx, w, at)?;
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
             self.hover(cx, None)?;
             self.focus(cx, w, None)?;
         }
-        Ok(())
+        Ok(modal_changed)
+    }
+
+    fn sync_modal(&mut self, cx: &Cx, w: &What, at: Rect) -> Result<bool> {
+        let modal_spec = self.out.modal.clone();
+        match (self.modal.as_mut(), modal_spec) {
+            (None, None) => Ok(false),
+            (None, Some(spec)) => {
+                let m = Modal::new(cx, &self.root, self.size, at, w, &spec)?;
+                self.modal = Some(m);
+                let _ = self.hover(cx, None);
+                let _ = self.focus(cx, w, None);
+                Ok(true)
+            }
+            (Some(m), Some(spec)) => {
+                m.resize_overlay(self.size, at, &spec, cx.scale)?;
+                m.dismiss_spot.act = spec.dismiss;
+                let swapped = m.key != spec.key;
+                if swapped {
+                    m.key = spec.key;
+                }
+                m.paint(cx, w, swapped)?;
+                if swapped {
+                    if let Some(f) = &m.hover {
+                        f.hide(Duration::ZERO)?;
+                    }
+                    if let Some(b) = &m.body {
+                        b.hover.hide(Duration::ZERO)?;
+                    }
+                    if let Some(f) = &m.focus {
+                        f.hide(Duration::ZERO)?;
+                    }
+                    if let Some(f) = m.body.as_ref().and_then(|b| b.focus.as_ref()) {
+                        f.hide(Duration::ZERO)?;
+                    }
+                }
+                Ok(swapped)
+            }
+            (Some(_), None) => {
+                let old = self.modal.take().unwrap();
+                old.close(cx, &self.root, &mut self.gone)?;
+                Ok(true)
+            }
+        }
     }
 
     fn parts(&mut self, cx: &Cx, w: &What) -> Result<()> {
@@ -575,10 +824,16 @@ impl Page {
 
     /// A place gives way under the finger and lights up from there; `None` when it is let go.
     pub fn press(&mut self, cx: &Cx, p: Place, at: Option<(f32, f32)>) -> Result<()> {
+        if matches!(p, Place::ModalScrim) {
+            return Ok(());
+        }
         let k = cx.scale;
         let frame = match p {
             Place::Chrome(_) => self.hover.as_ref(),
             Place::Body(_) => self.body.as_ref().map(|b| &b.hover),
+            Place::ModalChrome(_) => self.modal.as_ref().and_then(|m| m.hover.as_ref()),
+            Place::ModalBody(_) => self.modal.as_ref().and_then(|m| m.body.as_ref()).map(|b| &b.hover),
+            Place::ModalScrim => None,
         };
         if let Some(f) = frame {
             let (by, on) = if at.is_some() { (2.0 * k, cx.motion.feedback()) } else { (0.0, cx.motion.bounce()) };
@@ -589,8 +844,13 @@ impl Page {
         let c = cx.st.pal.glow;
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
-        let (host, above, x, y): (_, Visual, _, _) = match (p, &self.body) {
-            (Place::Body(_), Some(b)) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.scroll),
+        let (host, above, x, y): (_, Visual, _, _) = match (p, &self.body, &self.modal) {
+            (Place::Body(_), Some(b), _) => (b.scroller.clone(), b.hover.visual.cast()?, x - b.area.x, y - b.area.y + b.scroll),
+            (Place::ModalBody(_), _, Some(m)) => {
+                let Some(b) = &m.body else { return Ok(()) };
+                (b.scroller.clone(), b.hover.visual.cast()?, x - m.card.x - b.area.x, y - m.card.y - b.area.y + b.scroll)
+            }
+            (Place::ModalChrome(_), _, Some(m)) => (m.card_wrap.clone(), m.chrome.visual.cast()?, x - m.card.x, y - m.card.y),
             _ => (self.root.clone(), self.chrome.visual.cast()?, x, y),
         };
         let v = play::bloom(cx.gfx, px(r, k), q * k, (x * k, y * k), light, time)?;
@@ -610,6 +870,17 @@ impl Page {
 
     /// What is at a point of the page. Later spots lie on top of earlier ones.
     pub fn hit(&self, x: f32, y: f32) -> Option<Place> {
+        if let Some(m) = &self.modal {
+            if m.card.contains(x, y) {
+                let (cx, cy) = (x - m.card.x, y - m.card.y);
+                if let Some(b) = m.body.as_ref().filter(|b| b.area.contains(cx, cy)) {
+                    let (bx, by) = (cx - b.area.x, cy - b.area.y + b.scroll);
+                    return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::ModalBody);
+                }
+                return m.out.spots.iter().rposition(|s| s.r.contains(cx, cy)).map(Place::ModalChrome);
+            }
+            return Some(Place::ModalScrim);
+        }
         if let Some(b) = self.body.as_ref().filter(|b| b.area.contains(x, y)) {
             let (bx, by) = (x - b.area.x, y - b.area.y + b.scroll);
             return b.out.spots.iter().rposition(|s| s.r.contains(bx, by)).map(Place::Body);
@@ -620,22 +891,48 @@ impl Page {
         match p {
             Place::Chrome(i) => self.out.spots.get(i),
             Place::Body(i) => self.body.as_ref()?.out.spots.get(i),
+            Place::ModalChrome(i) => self.modal.as_ref()?.out.spots.get(i),
+            Place::ModalBody(i) => self.modal.as_ref()?.body.as_ref()?.out.spots.get(i),
+            Place::ModalScrim => self.modal.as_ref().map(|m| &m.dismiss_spot),
         }
     }
     /// Where a spot is on the page, scrolling included.
     pub fn place(&self, p: Place) -> Option<Rect> {
         let r = self.spot(p)?.r;
-        Some(match (p, &self.body) {
-            (Place::Body(_), Some(b)) => r.offset(b.area.x, b.area.y - b.scroll),
+        Some(match (p, &self.body, &self.modal) {
+            (Place::Body(_), Some(b), _) => r.offset(b.area.x, b.area.y - b.scroll),
+            (Place::ModalChrome(_), _, Some(m)) => r.offset(m.card.x, m.card.y),
+            (Place::ModalBody(_), _, Some(m)) => {
+                let b = m.body.as_ref()?;
+                r.offset(m.card.x + b.area.x, m.card.y + b.area.y - b.scroll)
+            }
             _ => r,
         })
     }
     /// Whether something in the scrolled part can be seen.
     pub fn in_view(&self, r: Rect) -> bool {
+        if let Some(m) = &self.modal {
+            return m.body.as_ref().is_none_or(|b| {
+                let a = b.area.offset(m.card.x, m.card.y);
+                r.bottom() > a.y + 2.0 && r.y < a.bottom() - 2.0
+            });
+        }
         self.body.as_ref().is_none_or(|b| r.bottom() > b.area.y + 2.0 && r.y < b.area.bottom() - 2.0)
     }
     /// All places in reading order: what is above the scrolled part, the part itself, the rest.
     pub fn order(&self) -> Vec<Place> {
+        if let Some(m) = &self.modal {
+            let chrome = (0..m.out.spots.len()).map(Place::ModalChrome);
+            let mut out: Vec<_> = match &m.body {
+                Some(b) => {
+                    let (top, bottom): (Vec<_>, Vec<_>) = chrome.partition(|p| matches!(p, Place::ModalChrome(i) if m.out.spots[*i].r.y < b.area.y));
+                    top.into_iter().chain((0..b.out.spots.len()).map(Place::ModalBody)).chain(bottom).collect()
+                }
+                None => chrome.collect(),
+            };
+            out.push(Place::ModalScrim);
+            return out;
+        }
         let chrome = (0..self.out.spots.len()).map(Place::Chrome);
         let Some(b) = &self.body else { return chrome.collect() };
         let (top, bottom): (Vec<_>, Vec<_>) = chrome.partition(|p| matches!(p, Place::Chrome(i) if self.out.spots[*i].r.y < b.area.y));
@@ -667,7 +964,7 @@ impl Page {
                 f.at().is_some_and(|a| (a.w - r.w).abs() < 1.0 && (a.cx() - r.cx()).abs().min((a.cy() - r.cy()).abs()) < 1.0 && (a.cx() - r.cx()).hypot(a.cy() - r.cy()) < r.w.max(r.h) * 1.6)
             })
         };
-        let mut done = [false; 2];
+        let mut done = [false; 4];
         match glow {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
@@ -687,12 +984,39 @@ impl Page {
                     done[1] = true;
                 }
             }
-            None => {}
+            Some((Place::ModalChrome(_), r, q)) => {
+                if let Some(m) = &mut self.modal {
+                    if m.hover.is_none() {
+                        let cp = px(m.card, k);
+                        let f = Frame::new(cx.gfx, (cp.w, cp.h), 0.0, cx.st.pal.glow)?;
+                        m.card_wrap.Children()?.InsertAbove(&f.visual, &m.chrome.visual)?;
+                        m.hover = Some(f);
+                    }
+                    let f = m.hover.as_ref().unwrap();
+                    let r = px(r, k);
+                    f.go(r, q * k, near(f, r), time)?;
+                    done[2] = true;
+                }
+            }
+            Some((Place::ModalBody(_), r, q)) => {
+                if let Some(b) = self.modal.as_ref().and_then(|m| m.body.as_ref()) {
+                    let r = px(r, k);
+                    b.hover.go(r, q * k, near(&b.hover, r), time)?;
+                    done[3] = true;
+                }
+            }
+            Some((Place::ModalScrim, ..)) | None => {}
         }
         if let Some(f) = self.hover.as_ref().filter(|_| !done[0]) {
             f.hide(time)?;
         }
         if let Some(b) = self.body.as_ref().filter(|_| !done[1]) {
+            b.hover.hide(time)?;
+        }
+        if let Some(f) = self.modal.as_ref().and_then(|m| m.hover.as_ref()).filter(|_| !done[2]) {
+            f.hide(time)?;
+        }
+        if let Some(b) = self.modal.as_ref().and_then(|m| m.body.as_ref()).filter(|_| !done[3]) {
             b.hover.hide(time)?;
         }
         Ok(())
@@ -704,6 +1028,12 @@ impl Page {
             f.hide(Duration::ZERO)?;
         }
         if let Some(f) = self.body.as_ref().and_then(|b| b.focus.as_ref()) {
+            f.hide(Duration::ZERO)?;
+        }
+        if let Some(f) = self.modal.as_ref().and_then(|m| m.focus.as_ref()) {
+            f.hide(Duration::ZERO)?;
+        }
+        if let Some(f) = self.modal.as_ref().and_then(|m| m.body.as_ref()).and_then(|b| b.focus.as_ref()) {
             f.hide(Duration::ZERO)?;
         }
         let Some((p, r, q)) = p.and_then(|p| self.spot(p).map(|s| (p, s.r, s.glow.unwrap_or(10.0)))) else { return Ok(()) };
@@ -726,23 +1056,50 @@ impl Page {
                     b.focus = Some(f);
                 }
                 b.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)?;
-                b.show(cx, w, r)
+                b.show(cx, w, false, r)
             }
+            Place::ModalChrome(_) => {
+                let Some(m) = &mut self.modal else { return Ok(()) };
+                if m.focus.is_none() {
+                    let cp = px(m.card, k);
+                    let f = make(cp.w, cp.h)?;
+                    m.card_wrap.Children()?.InsertAtTop(&f.visual)?;
+                    m.focus = Some(f);
+                }
+                m.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)
+            }
+            Place::ModalBody(_) => {
+                let Some(b) = self.modal.as_mut().and_then(|m| m.body.as_mut()) else { return Ok(()) };
+                if b.focus.is_none() {
+                    let f = make(b.area.w * k, b.total * k)?;
+                    b.scroller.Children()?.InsertAtTop(&f.visual)?;
+                    b.focus = Some(f);
+                }
+                b.focus.as_ref().unwrap().go(px(r, k), q * k, None, Duration::ZERO)?;
+                b.show(cx, w, true, r)
+            }
+            Place::ModalScrim => Ok(()),
         }
     }
 
     /// Bring what is selected in the scrolled part into view.
     pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
         match self.body.as_mut().and_then(|b| Some((b.out.ring?.0, b))) {
-            Some((r, b)) => b.show(cx, w, r),
+            Some((r, b)) => b.show(cx, w, false, r),
             None => Ok(()),
         }
     }
     /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
+        if let Some(m) = self.modal.as_mut() {
+            return match m.body.as_mut().filter(|b| b.limit() > 0.0) {
+                Some(b) => b.go(cx, w, true, b.scroll + by, spring).map(|_| true),
+                None => Ok(false),
+            };
+        }
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {
-            Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
+            Some(b) => b.go(cx, w, false, b.scroll + by, spring).map(|_| true),
             None => Ok(false),
         }
     }
@@ -763,7 +1120,12 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        let a = self.gone.iter().map(|g| g.2).min();
+        let b = self.modal.as_mut().and_then(|m| m.tick(now));
+        match (a, b) {
+            (Some(x), Some(y)) => Some(x.min(y)),
+            (x, y) => x.or(y),
+        }
     }
 }
 
@@ -840,7 +1202,9 @@ impl Surface {
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));
         } else if sized || other || dirty & views::topics(what) != 0 {
-            self.page.paint(cx, &self.glass, what, r, false)?;
+            if self.page.paint(cx, &self.glass, what, r, false)? {
+                self.swapped = true;
+            }
         }
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
@@ -854,7 +1218,7 @@ impl Surface {
         let mut next = Page::new(cx, &self.glass)?;
         next.paint(cx, &self.glass, &self.what, self.rect, false)?;
         if let (Some(b), Some(old)) = (&mut next.body, &self.page.body) {
-            b.resume(cx, &self.what, old.scroll)?;
+            b.resume(cx, &self.what, false, old.scroll)?;
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
         Ok(())
