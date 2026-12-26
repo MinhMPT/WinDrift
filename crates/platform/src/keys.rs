@@ -4,7 +4,7 @@ use crate::key_hook::{self, Bridge, MainToHelper};
 use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -70,7 +70,16 @@ fn current_flags(active: bool) -> MainToHelper {
         alt_tab: ALT_TAB.load(Relaxed),
         volume: VOLUME.load(Relaxed),
         clips: CLIPS.load(Relaxed),
-        switching: SWITCHING.load(Relaxed),
+    }
+}
+fn sync_switching_from_key(k: Key) {
+    match k {
+        Key::Switch(_) => SWITCHING.store(true, Relaxed),
+        Key::SwitchDone | Key::SwitchCancel => {
+            SWITCHING.store(false, Relaxed);
+            SWITCHER_OPEN.store(false, Relaxed);
+        }
+        _ => {}
     }
 }
 fn send_helper(msg: MainToHelper) -> bool {
@@ -90,7 +99,7 @@ pub fn configure(win: bool, alt_tab: bool, volume: bool, clips: bool) {
 /// Update the switcher active flag locally and sync it to the elevated helper if active.
 pub fn set_switching(on: bool) {
     SWITCHING.store(on, Relaxed);
-    send_helper(current_flags(WANT_ACTIVE.load(Relaxed)));
+    send_helper(MainToHelper::SetSwitching(on));
 }
 /// Whether global shortcuts are currently intercepted at High (Administrator) integrity.
 pub fn elevated_active() -> bool {
@@ -377,7 +386,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) });
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
-                        SWITCHING.store(false, Relaxed);
+                        sync_switching_from_key(Key::SwitchDone);
                         if let Some(p) = post.as_ref() {
                             p(Key::SwitchDone);
                         }
@@ -385,9 +394,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     let v = m.step(k.vkCode as u16, down, &on);
                     if let (Some(key), Some(p)) = (v.key, post.as_ref()) {
                         // Before the shell gets to it, so the next key already goes to the switcher.
-                        if matches!(key, Key::Switch(_)) {
-                            SWITCHING.store(true, Relaxed);
-                        }
+                        sync_switching_from_key(key);
                         p(key);
                     }
                     v
@@ -559,6 +566,10 @@ fn launch_bridge(post: Post<Key>, allow_uac: bool, status: Option<Post<bool>>) {
     }
     let base = key_hook::pipe_base();
     let post_ready = post.clone();
+    let on_key: Post<Key> = Arc::new(move |k| {
+        sync_switching_from_key(k);
+        post_ready(k);
+    });
     let post_disc = post.clone();
     let status_ready = status.clone();
     let status_disc = status.clone();
@@ -568,6 +579,9 @@ fn launch_bridge(post: Post<Key>, allow_uac: bool, status: Option<Post<bool>>) {
         stop_local();
         // Sync current flags and switcher rect immediately.
         send_helper(current_flags(WANT_ACTIVE.load(Relaxed)));
+        if SWITCHING.load(Relaxed) {
+            send_helper(MainToHelper::SetSwitching(true));
+        }
         if SWITCHER_OPEN.load(Relaxed) {
             let rect = [SWITCHER_RECT[0].load(Relaxed), SWITCHER_RECT[1].load(Relaxed), SWITCHER_RECT[2].load(Relaxed), SWITCHER_RECT[3].load(Relaxed)];
             send_helper(MainToHelper::SetSwitcherRect { open: true, rect });
@@ -600,7 +614,7 @@ fn launch_bridge(post: Post<Key>, allow_uac: bool, status: Option<Post<bool>>) {
             UAC_DECLINED.store(true, Relaxed);
         }
     };
-    if let Some(bridge) = key_hook::spawn_bridge(base, allow_uac, on_ready, post_ready, on_snip, on_disconnect) {
+    if let Some(bridge) = key_hook::spawn_bridge(base, allow_uac, on_ready, on_key, on_snip, on_disconnect) {
         if let Ok(mut g) = bridge_slot().lock() {
             *g = Some(HelperState { bridge, post, status });
         }
@@ -837,5 +851,27 @@ mod tests {
         assert!(m.eaten.iter().all(|&e| !e));
         assert!(m.down.iter().all(|&d| !d));
         assert_eq!(m.step(0x41, true, &ALL), Verdict::default());
+    }
+    #[test]
+    fn switching_state_syncs_from_remote_key_events() {
+        SWITCHING.store(false, Relaxed);
+        SWITCHER_OPEN.store(false, Relaxed);
+
+        sync_switching_from_key(Key::Switch(false));
+        assert!(SWITCHING.load(Relaxed));
+
+        SWITCHER_OPEN.store(true, Relaxed);
+        sync_switching_from_key(Key::SwitchKey(0x31));
+        assert!(SWITCHING.load(Relaxed) && SWITCHER_OPEN.load(Relaxed));
+
+        sync_switching_from_key(Key::SwitchDone);
+        assert!(!SWITCHING.load(Relaxed) && !SWITCHER_OPEN.load(Relaxed));
+
+        sync_switching_from_key(Key::Switch(true));
+        SWITCHER_OPEN.store(true, Relaxed);
+        assert!(SWITCHING.load(Relaxed));
+
+        sync_switching_from_key(Key::SwitchCancel);
+        assert!(!SWITCHING.load(Relaxed) && !SWITCHER_OPEN.load(Relaxed));
     }
 }

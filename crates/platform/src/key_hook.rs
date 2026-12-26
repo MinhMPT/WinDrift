@@ -42,7 +42,6 @@ const FLAG_WIN: u8 = 0x02;
 const FLAG_ALT_TAB: u8 = 0x04;
 const FLAG_VOLUME: u8 = 0x08;
 const FLAG_CLIPS: u8 = 0x10;
-const FLAG_SWITCHING: u8 = 0x20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MainToHelper {
@@ -52,7 +51,6 @@ pub enum MainToHelper {
         alt_tab: bool,
         volume: bool,
         clips: bool,
-        switching: bool,
     },
     SetSwitcherRect {
         open: bool,
@@ -65,6 +63,7 @@ pub enum MainToHelper {
     Paste,
     ShowDesktop,
     Shutdown,
+    SetSwitching(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,7 +77,7 @@ impl MainToHelper {
     pub fn encode(&self) -> [u8; FRAME] {
         let mut b = [0u8; FRAME];
         match *self {
-            MainToHelper::SetFlags { active, win, alt_tab, volume, clips, switching } => {
+            MainToHelper::SetFlags { active, win, alt_tab, volume, clips } => {
                 b[0] = 0x01;
                 let mut f = 0u8;
                 if active {
@@ -95,9 +94,6 @@ impl MainToHelper {
                 }
                 if clips {
                     f |= FLAG_CLIPS;
-                }
-                if switching {
-                    f |= FLAG_SWITCHING;
                 }
                 b[1] = f;
             }
@@ -124,6 +120,10 @@ impl MainToHelper {
             MainToHelper::Paste => b[0] = 0x07,
             MainToHelper::ShowDesktop => b[0] = 0x08,
             MainToHelper::Shutdown => b[0] = 0x09,
+            MainToHelper::SetSwitching(on) => {
+                b[0] = 0x0A;
+                b[1] = on as u8;
+            }
         }
         b
     }
@@ -140,7 +140,6 @@ impl MainToHelper {
                     alt_tab: f & FLAG_ALT_TAB != 0,
                     volume: f & FLAG_VOLUME != 0,
                     clips: f & FLAG_CLIPS != 0,
-                    switching: f & FLAG_SWITCHING != 0,
                 })
             }
             0x02 => Some(MainToHelper::SetSwitcherRect { open: b[1] != 0, rect: [i32_at(4)?, i32_at(8)?, i32_at(12)?, i32_at(16)?] }),
@@ -151,6 +150,7 @@ impl MainToHelper {
             0x07 => Some(MainToHelper::Paste),
             0x08 => Some(MainToHelper::ShowDesktop),
             0x09 => Some(MainToHelper::Shutdown),
+            0x0A => Some(MainToHelper::SetSwitching(b[1] != 0)),
             _ => None,
         }
     }
@@ -802,13 +802,15 @@ pub fn run_helper(args: &[String]) {
     while read_exact_sync(cmd_pipe.raw(), &mut buf) {
         let Some(cmd) = MainToHelper::decode(&buf) else { continue };
         match cmd {
-            MainToHelper::SetFlags { active, win, alt_tab, volume, clips, switching } => {
+            MainToHelper::SetFlags { active, win, alt_tab, volume, clips } => {
                 keys::WIN.store(win, Relaxed);
                 keys::ALT_TAB.store(alt_tab, Relaxed);
                 keys::VOLUME.store(volume, Relaxed);
                 keys::CLIPS.store(clips, Relaxed);
-                keys::SWITCHING.store(switching, Relaxed);
                 keys::set_hook_thread_active(hook_tid, active);
+            }
+            MainToHelper::SetSwitching(on) => {
+                keys::SWITCHING.store(on, Relaxed);
             }
             MainToHelper::SetSwitcherRect { open, rect } => {
                 keys::set_switcher_rect_local(open.then_some((rect[0], rect[1], rect[2], rect[3])));
@@ -849,8 +851,8 @@ mod tests {
     #[test]
     fn wire_protocol_round_trips_all_messages() {
         let cmds = [
-            MainToHelper::SetFlags { active: true, win: true, alt_tab: false, volume: true, clips: false, switching: true },
-            MainToHelper::SetFlags { active: false, win: false, alt_tab: false, volume: false, clips: false, switching: false },
+            MainToHelper::SetFlags { active: true, win: true, alt_tab: false, volume: true, clips: false },
+            MainToHelper::SetFlags { active: false, win: false, alt_tab: false, volume: false, clips: false },
             MainToHelper::SetSwitcherRect { open: true, rect: [-100, 200, 1920, 1080] },
             MainToHelper::SetSwitcherRect { open: false, rect: [0, 0, 0, 0] },
             MainToHelper::RefreshHooks,
@@ -860,6 +862,8 @@ mod tests {
             MainToHelper::Paste,
             MainToHelper::ShowDesktop,
             MainToHelper::Shutdown,
+            MainToHelper::SetSwitching(true),
+            MainToHelper::SetSwitching(false),
         ];
         for c in cmds {
             assert_eq!(MainToHelper::decode(&c.encode()), Some(c));
@@ -925,7 +929,7 @@ mod tests {
 
             let mut buf = [0u8; FRAME];
             assert!(read_exact_sync(cmd.raw(), &mut buf));
-            assert_eq!(MainToHelper::decode(&buf), Some(MainToHelper::SetFlags { active: true, win: true, alt_tab: true, volume: true, clips: true, switching: false }));
+            assert_eq!(MainToHelper::decode(&buf), Some(MainToHelper::SetFlags { active: true, win: true, alt_tab: true, volume: true, clips: true }));
 
             let key_ev = HelperToMain::Key(Key::WinX).encode();
             assert!(write_exact_sync(evt.raw(), &key_ev));
@@ -941,7 +945,7 @@ mod tests {
         assert!(read_exact_overlapped(evt_pipe.raw(), &mut buf));
         assert_eq!(HelperToMain::decode(&buf), Some(HelperToMain::Ready { elevated: false, pid: std::process::id() }));
 
-        let set_flags = MainToHelper::SetFlags { active: true, win: true, alt_tab: true, volume: true, clips: true, switching: false }.encode();
+        let set_flags = MainToHelper::SetFlags { active: true, win: true, alt_tab: true, volume: true, clips: true }.encode();
         assert!(write_exact_overlapped(cmd_pipe.raw(), &set_flags));
 
         assert!(read_exact_overlapped(evt_pipe.raw(), &mut buf));

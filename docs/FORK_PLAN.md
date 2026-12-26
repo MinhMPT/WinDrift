@@ -1,0 +1,183 @@
+# Fork Plan & Upstream Tracking
+
+Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham chiếu, toàn bộ chỉnh sửa local so với bản gốc, quy trình merge khi upstream ra bản mới, và các tính năng dự định làm tiếp.
+
+---
+
+## 1. Phiên bản chính thức tham chiếu (Upstream Baseline)
+
+| Thông tin | Giá trị |
+|---|---|
+| Repo chính thức (upstream) | `https://github.com/fursonek/smooth` |
+| Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
+| Tag chính thức | `v0.5.0` (commit `42bcc18`) |
+| Commit gốc ngay trước bản local | `54532c4` — *Wait for the last update to settle before the next one* |
+| Nhánh làm việc local | `main` |
+| Các commit local (`54532c4..HEAD`) | `e5517fb`, `a9bed72`, `ae593f2`, `fc391a6`, `efec6ce`, `e0705b0`, `b451e1c` |
+| Tổng thay đổi (`54532c4..HEAD`) | `69 files changed, 6558 insertions(+), 1150 deletions(-)` *(chưa tính `docs/FORK_PLAN.md`)* |
+
+**Lịch sử commit local:**
+- `e5517fb` — *Add Windows 11 25H2-style Start menu, Antigravity usage, and local tweaks*
+- `a9bed72` — *Reveal Start .lnk shortcuts, show Quick slider %, add status tooltips*
+- `ae593f2` — *Lock dock layout and animate Start category modal*
+- `fc391a6` — *Rebrand to WinDrift, configure MinhMPT/WinDrift, switch to Vietnamese, refresh README and screenshots*
+- `efec6ce` — *Play Windows notification sound for alerts*
+- `e0705b0` — *Fix global shortcuts over elevated apps with split-privilege key hook helper*
+- `b451e1c` — *Fix Alt+Tab switcher sync with elevated key hook helper*
+
+> **Lưu ý git:** Hiện tại repo local chỉ cấu hình remote `origin` (`https://github.com/MinhMPT/WinDrift.git`), chưa cấu hình remote `upstream`. Khi cần kéo bản mới từ repo chính thức, chạy bước 1 ở [Mục 3](#3-quy-trình-so-sánh--merge-khi-bản-chính-thức-cập-nhật).
+
+---
+
+## 2. Tổng hợp chỉnh sửa so với bản chính thức (`54532c4..HEAD`)
+
+### Theo nhóm tính năng
+
+1. **Start menu kiểu Windows 11 25H2**
+   - Thêm module phân loại ứng dụng theo 8 danh mục (`UtilitiesAndTools`, `Productivity`, `DeveloperTools`, `Games`, `Entertainment`, `Creativity`, `Accessibility`, `Other`).
+   - Gom shortcut `.lnk` trong các thư mục con của `Start Menu\Programs` thành expandable folder tiles và hỗ trợ mở / reveal shortcut.
+   - Thêm xếp hạng ứng dụng theo **frecency** (`AppUsage`, bán rã 7 ngày).
+   - Cập nhật giao diện `Start`, thêm tùy chọn layout / All apps và menu 3 chế độ xem (`Category`, `Grid`, `List`).
+   - Tách thẻ **Category / thư mục con** nổi thành lớp `Modal` riêng trên DirectComposition (giữ nguyên nền Start và vị trí cuộn phía sau dưới scrim mờ), thêm spring `category_open()` / `category_close()` không overshoot phóng/thu mượt từ vị trí thẻ vừa bấm (`start_origin`), cross-fade + zoom nhẹ khi vào/ra thư mục con và khi đổi `View: Category / Grid / List`, tôn trọng chế độ giảm chuyển động / Calm của Windows, kèm hỗ trợ accessibility (`ModalChrome`, `ModalBody`, `ModalScrim`).
+   - **File chính:** `crates/core/src/start.rs` *(mới)*, `crates/core/src/lib.rs`, `crates/core/src/store.rs`, `crates/motion/src/lib.rs`, `crates/platform/src/apps.rs`, `crates/shell/src/surface.rs`, `crates/shell/src/ui.rs`, `crates/shell/src/uia.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/mod.rs`, `crates/shell/src/views/start.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/search.rs`.
+
+2. **Tích hợp hạn mức AI Antigravity**
+   - Hỗ trợ đọc quota từ `agy usage --json` (cache 120 giây) hoặc file JSON tùy chỉnh.
+   - Tự phát hiện bản cài Antigravity trên máy (App / CLI / Desktop IDE / VS Code) và hỗ trợ cấu hình chế độ hiển thị nhóm quota (`AntigravityDisplay`).
+   - **File chính:** `crates/core/src/usage.rs`, `crates/core/src/config.rs`, `crates/shell/src/jobs.rs`, `crates/shell/src/views/settings.rs`.
+
+3. **Dock / Bar, Pill, Quick Settings & Tooltips**
+   - Thêm helper sắp xếp island (`move_island`, `apply_order_preset`).
+   - Tùy chọn nội dung hiển thị trên pill (`PillMode`, gồm chế độ gọn/icon và ẩn/hiện media) và độ trễ hiện window preview khi hover app (`HoverSpeed`).
+   - Hiển thị chấm/thanh chỉ báo nhiều cửa sổ đang mở dưới icon app (`window_dots`, tối đa 3 vạch).
+   - Thêm tooltip cho các phần tử trạng thái trên bar và hiển thị `%` trên thanh trượt Quick Settings.
+   - Thêm tùy chọn **Lock dock layout** (`bar.lock_layout`, mặc định `false`): chặn kéo thả sắp xếp các **island** trên bar khi bật khóa (vẫn cho phép kéo sắp xếp icon app trong nhóm Apps, click mở app, hover preview, kéo cửa sổ từ preview và menu chuột phải), thêm công tắc trong **Settings → Bar** (vô hiệu hóa preset và nút `←`/`→` kèm ghi chú & icon ổ khóa khi khóa) và mục bật/tắt nhanh trong `Menu::Bar`.
+   - **File chính:** `crates/core/src/config.rs`, `crates/shell/src/input.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/quick.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/layout.rs`, `crates/shell/src/ui.rs`, `crates/shell/src/render.rs`, `crates/shell/src/surface.rs`, `crates/shell/src/overlay.rs`.
+
+4. **Home panel**
+   - Đưa tab **Notifications** lên đầu và làm mặc định.
+   - Đặt nút *Clear everything* cố định phía trên danh sách cuộn cho **Notes** và **Stash**.
+   - **File chính:** `crates/shell/src/views/home.rs`.
+
+5. **Win+X menu, phím tắt & cửa sổ hệ thống**
+   - Hỗ trợ `Win+X` với đủ 17 mục kiểu Windows 11 chia 3 nhóm.
+   - Thêm `show_desktop()` (`Win+D`), `open_run_dialog()`, `terminal_exe()` (ưu tiên `wt.exe`, fallback `powershell.exe`).
+   - Điều chỉnh `taskbar_style_eligible()` để không loại cửa sổ click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) khỏi taskbar/Alt+Tab.
+   - Tránh chuyển cửa sổ lần nữa khi nhả phím `Alt` sau khi switcher đã đóng.
+   - Sửa lỗi trùng lặp tray icon khi nhận `TaskbarCreated` lặp lại (cập nhật thay vì thêm mới).
+   - **File chính:** `crates/platform/src/keys.rs`, `crates/platform/src/tray.rs`, `crates/platform/src/util.rs`, `crates/platform/src/wins.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/input.rs`, `crates/shell/src/acts.rs`.
+
+6. **Alt+Tab Switcher**
+   - Thêm spring `switcher_ring()` phản hồi nhanh, không overshoot.
+   - Thêm nút đóng cửa sổ ở phía trên mỗi tile mà không che thumbnail.
+   - Thêm hook `WH_MOUSE_LL` chỉ bật khi `What::Switcher` đang mở: click trái/phải ngoài khung sẽ tắt `SWITCHING`, gửi `Key::SwitchCancel` đóng switcher mà không nhảy app và cho cú click xuyên xuống cửa sổ bên dưới.
+   - **File chính:** `crates/motion/src/lib.rs`, `crates/platform/src/keys.rs`, `crates/shell/src/app.rs`, `crates/shell/src/input.rs`, `crates/shell/src/overlay.rs`, `crates/shell/src/views/switcher.rs`.
+
+7. **Đổi nhận diện sang WinDrift, cấu hình repo `MinhMPT/WinDrift` & Logo 4 ô mới**
+   - Đổi `APP = "WinDrift"`, binary `windrift.exe`, data dir `%LOCALAPPDATA%\WinDrift` (hỗ trợ `WINDRIFT_HOME` / fallback `SMOOTH_HOME`).
+   - Thiết kế logo 4 ô sắc nét kiểu Windows 11 với dải gradient chéo động theo theme/accent (`Painter::fill_linear_gradient` + `ui::paint_mark`), đồng bộ trên toàn bộ UI (Start trên dock, Settings, Welcome, Update, Pill chế độ Icon, Toast) và tái tạo `windrift.ico` đa kích thước (9 frame PNG supersample 4×: `16`–`256px`).
+   - Gắn `(Color, bool)` vào `Drawn::Mark` để nút Start trên dock tự vẽ lại live khi đổi theme/accent, và tắt xoay 90° nút Start khi mở Start menu (giữ hiệu ứng phóng to khi hover & nhún khi bấm).
+   - Cập nhật metadata `build.rs`, `install.rs`, `release.rs` (`updates = false` mặc định), `update.rs`, `main.rs`, `README.md`, `CONTRIBUTING.md`, làm mới ảnh chụp `docs/images/dark.jpg` & `docs/images/light.jpg`, xóa `docs/images/banner.webp`, giữ nguyên crate nội bộ `smooth-*`, GPL-3.0, attribution `fursonek/smooth` & tuyên bố miễn trừ thương hiệu Microsoft.
+   - **File chính:** `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md`, `crates/compose/src/painter.rs`, `crates/core/src/lib.rs`, `crates/core/src/release.rs`, `crates/platform/src/util.rs`, `crates/shell/Cargo.toml`, `crates/shell/build.rs`, `crates/shell/res/windrift.ico`, `crates/shell/res/windrift.manifest`, `crates/shell/src/install.rs`, `crates/shell/src/main.rs`, `crates/shell/src/overlay.rs`, `crates/shell/src/surface.rs`, `crates/shell/src/ui.rs`, `crates/shell/src/update.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/views/welcome.rs`, `crates/shell/src/views/widgets.rs`, `docs/images/banner.webp`, `docs/images/dark.jpg`, `docs/images/light.jpg`.
+
+8. **Chuyển ngôn ngữ phụ sang tiếng Việt**
+   - Xóa bản dịch tiếng Ba Lan (`crates/core/src/pl.txt`), thêm bản dịch tiếng Việt đầy đủ (`crates/core/src/vi.txt`).
+   - Cập nhật logic ngôn ngữ và xử lý chuỗi tiếng Việt trong `i18n.rs`, `codes.rs`, `edit.rs`, `quickadd.rs`, `search.rs`, `start.rs`, `stash.rs`, `tests/garbage.rs` cùng các view/shell tương ứng.
+   - **File chính:** `crates/core/src/pl.txt` *(xóa)*, `crates/core/src/vi.txt` *(mới)*, `crates/core/src/i18n.rs`, `crates/core/src/codes.rs`, `crates/core/src/edit.rs`, `crates/core/src/quickadd.rs`, `crates/core/src/search.rs`, `crates/core/src/start.rs`, `crates/core/src/stash.rs`, `crates/core/tests/garbage.rs`, `crates/shell/src/views/clips.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/views/quick.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/views/start.rs`, `crates/shell/src/views/switcher.rs`, `crates/shell/src/views/welcome.rs`, `crates/shell/src/views/widgets.rs`.
+
+9. **Sửa lỗi nút *Clear everything* của Notification tự khôi phục thông báo**
+   - Thêm `Filter` lưu tập `dismissed` IDs, gọi `ClearNotifications()` kèm fallback `RemoveNotification(id)` từng cái, xóa sạch `last`/`looked` và đồng bộ `seen` để poll sau không khôi phục thông báo đã xóa nhưng vẫn nhận thông báo mới.
+   - **File chính:** `crates/platform/src/notify.rs`.
+
+10. **Tùy chọn sắp xếp cửa sổ trong Preview khi hover app trên dock**
+    - Thêm `PreviewOrder { Recent, Opened }` trong `Bar` config, ghi nhận thứ tự mở đầu tiên theo `HWND` (`State.opened` / `sync_opened` / `preview_windows`), áp dụng cho `What::Windows` preview và thêm cài đặt **Preview window order** trong **Settings → Bar**.
+    - **File chính:** `crates/core/src/config.rs`, `crates/core/src/vi.txt`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/settings.rs`.
+
+11. **Menu chuột phải dock giống taskbar Windows mặc định (Jump List & Status icons)**
+    - Thêm module thuần Rust đọc `.customDestinations-ms` và `.automaticDestinations-ms` (CFBF/OLE + `.lnk`), hiển thị tối đa 6 mục Recent/Pinned + 4 Tasks trong `Menu::App`.
+    - Thêm menu chuột phải riêng cho `StatusBattery`, `StatusNetwork`, `StatusClock` mở thẳng trang `ms-settings:`.
+    - **File chính:** `crates/platform/src/jumplist.rs` *(mới)*, `crates/platform/src/lib.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/menu.rs`, `crates/core/src/vi.txt`.
+
+12. **Âm thanh thông báo kiểu Windows**
+    - Thêm `toast::silent(xml)` nhận diện cờ `<audio silent="true"/>` từ payload thông báo Windows và trường `Note.silent`.
+    - Thêm cấu hình `alerts.sound: bool` (mặc định `true`), công tắc **Play sound** trong **Settings → Notifications** và chuỗi tiếng Việt tương ứng.
+    - Thêm `notify::play_sound()` dùng Win32 `PlaySoundW` bất đồng bộ: ưu tiên alias `Notification.Default` theo Windows Sound Scheme, fallback về `%SystemRoot%\Media\Windows Notify System Generic.wav`.
+    - Thêm `SOUND_COOLDOWN` (`1s`), `should_play_sound(...)` và `App::chime(...)`: phát cho thông báo Windows, tray balloon (gồm mã OTP và cả khi tắt *Show in the pill*), AI limits, T3 Code agents, cập nhật phiên bản; không phát cho phản hồi thao tác nhỏ (`say()`) và giữ nguyên `MessageBeep` của `timer_done()`; im lặng khi tắt `alerts.sound`, bật *Do not disturb*/chạy *Focus timer*, chơi game toàn màn hình, app bị mute, thông báo trùng/screenshot, hoặc `<audio silent="true"/>`.
+    - **File chính:** `crates/core/src/toast.rs`, `crates/core/src/config.rs`, `crates/core/src/vi.txt`, `crates/platform/src/notify.rs`, `crates/shell/src/app.rs`, `crates/shell/src/render.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/settings.rs`.
+
+13. **Phím tắt toàn cục hoạt động trên ứng dụng Administrator (Split-Privilege Helper)**
+    - Giữ tiến trình WinDrift chính ở mức quyền thường `asInvoker` (Medium integrity) để bảo toàn OLE drag-and-drop, WinRT API, autostart và mở app con không bị leo thang quyền.
+    - Thêm module `key_hook.rs` chạy tiến trình phụ phân quyền `windrift.exe --key-hook` ở High integrity, giao tiếp qua 2 named pipe một chiều (`-cmd` và `-evt`) có bảo mật SID người dùng hiện tại.
+    - Đăng ký tác vụ Task Scheduler khóa chặt quyền (`WinDriftKeyHook`, `TASK_RUNLEVEL_HIGHEST`, chỉ `GRGX` cho SID người dùng hiện tại) để sau 1 lần cấp quyền UAC sẽ tự khởi chạy im lặng không hỏi lại.
+    - Thêm tùy chọn `general.elevated_keys: bool` (mặc định `true`), công tắc **Work in administrator apps** cùng trạng thái/nút **Enable** (`Act::ElevateKeys`) trong **Settings → Shortcuts**.
+    - Tách thông điệp `MainToHelper::SetSwitching(bool)` khỏi `SetFlags` để tránh ghi đè trạng thái `SWITCHING` khi đồng bộ cờ phím tắt với helper, đồng thời gọi `s.raise()` khi mở `What::Switcher` để Alt+Tab hiển thị phía trên cửa sổ quyền Administrator (`b451e1c`).
+    - **File chính:** `Cargo.toml`, `crates/core/src/config.rs`, `crates/core/src/vi.txt`, `crates/platform/src/key_hook.rs` *(mới)*, `crates/platform/src/keys.rs`, `crates/platform/src/lib.rs`, `crates/platform/src/wins.rs`, `crates/shell/src/acts.rs`, `crates/shell/src/app.rs`, `crates/shell/src/clips.rs`, `crates/shell/src/input.rs`, `crates/shell/src/install.rs`, `crates/shell/src/jobs.rs`, `crates/shell/src/main.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/win.rs`.
+
+14. **Cấu hình, build & repo**
+    - Bổ sung Windows feature cần thiết trong `Cargo.toml`, bỏ qua `/graphify-out/` trong `.gitignore`, cập nhật CI/release workflows cho tên binary `windrift.exe`.
+    - **File chính:** `Cargo.toml`, `.gitignore`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`.
+
+### Danh sách đầy đủ file thay đổi
+
+| Crate / Khu vực | File | Mức độ conflict dự kiến |
+|---|---|---|
+| Repo & CI | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md` | Trung bình ở `Cargo.toml`, `README.md` |
+| `smooth-compose` | `painter.rs` | Thấp |
+| `smooth-core` | `config.rs`, `pl.txt` *(xóa)*, `vi.txt` *(mới)*, `i18n.rs` | **Cao** |
+| `smooth-core` | `codes.rs`, `edit.rs`, `lib.rs`, `quickadd.rs`, `release.rs`, `search.rs`, `start.rs` *(mới)*, `stash.rs`, `store.rs`, `toast.rs`, `usage.rs`, `tests/garbage.rs` | Trung bình (trừ `start.rs`) |
+| `smooth-motion` | `lib.rs` | Thấp |
+| `smooth-platform` | `apps.rs`, `jumplist.rs` *(mới)*, `key_hook.rs` *(mới)*, `keys.rs`, `lib.rs`, `notify.rs`, `tray.rs`, `util.rs`, `wins.rs` | **Cao** ở `keys.rs`, `notify.rs` (thấp ở file mới) |
+| `smooth-shell` (build & res) | `Cargo.toml`, `build.rs`, `res/smooth.ico` *(xóa)*, `res/windrift.ico` *(mới)*, `res/windrift.manifest` *(đổi tên từ `smooth.manifest`)* | Trung bình |
+| `smooth-shell` | `acts.rs`, `app.rs`, `clips.rs`, `input.rs`, `install.rs`, `jobs.rs`, `layout.rs`, `main.rs`, `overlay.rs`, `render.rs`, `search.rs`, `state.rs`, `surface.rs`, `ui.rs`, `uia.rs`, `update.rs`, `win.rs` | **Cao** ở `acts.rs`, `app.rs`, `input.rs`, `surface.rs` |
+| `smooth-shell/views` | `bar.rs`, `clips.rs`, `home.rs`, `menu.rs`, `mod.rs`, `quick.rs`, `settings.rs`, `start.rs`, `switcher.rs`, `welcome.rs`, `widgets.rs` | **Cao** ở `bar.rs`, `settings.rs`, `start.rs` |
+| Tài liệu & ảnh | `docs/images/banner.webp` *(xóa)*, `docs/images/dark.jpg`, `docs/images/light.jpg`, `docs/FORK_PLAN.md` *(tạo lại / cập nhật)* | Thấp |
+
+---
+
+## 3. Quy trình so sánh & merge khi bản chính thức cập nhật
+
+1. **Thêm remote chính thức (chỉ làm 1 lần):**
+   ```powershell
+   git remote add upstream https://github.com/fursonek/smooth.git
+   git fetch upstream --tags
+   ```
+
+2. **Xem upstream đã đổi gì kể từ mốc gốc `54532c4`:**
+   ```powershell
+   git fetch upstream --tags
+   git log --oneline 54532c4..upstream/main
+   git diff --stat 54532c4..upstream/main
+   ```
+
+3. **So sánh danh sách file trùng nhau giữa local và upstream:**
+   ```powershell
+   # File local đã sửa
+   git diff --name-only 54532c4..HEAD
+   # File upstream đã sửa (dễ xem phần giao nhau)
+   git diff --name-only 54532c4..upstream/main
+   ```
+
+4. **Tạo nhánh thử merge/rebase để không ảnh hưởng `main`:**
+   ```powershell
+   git checkout -b merge/upstream-vX.Y.Z
+   git merge upstream/vX.Y.Z
+   # hoặc: git rebase --onto upstream/vX.Y.Z 54532c4
+   ```
+
+5. **Kiểm tra sau khi xử lý conflict:**
+   ```powershell
+   cargo fmt --all --check
+   cargo clippy --workspace --all-targets
+   cargo test --workspace
+   cargo build --release -p smooth-shell
+   ```
+
+6. **Cập nhật lại tài liệu này:** đổi mốc `Commit gốc` ở Mục 1 sang commit/tag upstream mới vừa merge và cập nhật lại số liệu diff.
+
+---
+
+## 4. Dự định trong tương lai
+
+### [ ] (Chỗ trống cho các ý tưởng tiếp theo)
+
+- *Thêm mục mới tại đây khi phát sinh.*

@@ -1536,10 +1536,11 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
+        if let Some(s) = self.screen(monitor) {
+            s.raise();
+        }
         if what != What::Switcher && !self.run.hands_off {
-            if let Some(s) = self.screen(monitor) {
-                s.raise();
-                let h = s.input;
+            if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
