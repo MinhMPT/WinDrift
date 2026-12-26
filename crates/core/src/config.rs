@@ -173,6 +173,8 @@ pub struct General {
     pub media_keys: bool,
     /// Win+V opens our list of copied things.
     pub clips_key: bool,
+    /// Use an elevated helper process so global shortcuts work in administrator windows.
+    pub elevated_keys: bool,
     pub clock: Clock,
     pub week_starts_monday: bool,
     pub welcomed: bool,
@@ -374,6 +376,7 @@ impl Default for General {
             alt_tab: true,
             media_keys: true,
             clips_key: true,
+            elevated_keys: true,
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
@@ -630,6 +633,8 @@ mod tests {
         assert!(!c.bar.pill_media);
         assert!(!c.bar.lock_layout);
         assert!(!c.general.updates);
+        assert!(c.general.elevated_keys);
+        assert!(!Config::parse("[general]\nelevated_keys = false\n").general.elevated_keys);
         assert!(c.alerts.sound);
         assert!(!Config::parse("[alerts]\nsound = false\n").alerts.sound);
         assert_eq!(c.bar.preview_order, PreviewOrder::Recent);

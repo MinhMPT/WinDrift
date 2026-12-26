@@ -323,7 +323,9 @@ pub fn capture(h: Option<isize>) {
 /// Take the keyboard.
 pub fn focus(h: isize) {
     unsafe {
-        smooth_platform::util::earn_foreground();
+        if !smooth_platform::keys::focus_window(h) {
+            smooth_platform::util::earn_foreground();
+        }
         let _ = SetForegroundWindow(hwnd(h));
         let _ = SetFocus(Some(hwnd(h)));
     }

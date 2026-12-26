@@ -414,6 +414,12 @@ fn rows(l: &mut List, p: Page) {
                 cfg.general.clips_key,
                 |c| c.general.clips_key ^= true,
             );
+            l.toggle(
+                tr("Work in administrator apps"),
+                tr("Uses an elevated helper so shortcuts work in all apps without running WinDrift as administrator"),
+                cfg.general.elevated_keys,
+                |c| c.general.elevated_keys ^= true,
+            );
             l.section(tr("All shortcuts"));
             for (k, t) in [
                 ("Win", tr("Start and search")),
@@ -434,7 +440,18 @@ fn rows(l: &mut List, p: Page) {
                     l.ui.center(k, r, 12.5, 600, l.ui.c.dim);
                 }
             }
-            l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
+            if smooth_platform::keys::elevated_active() {
+                l.note(tr("Elevated keyboard helper is active: shortcuts work in administrator apps too."));
+            } else if cfg.general.elevated_keys {
+                l.button(
+                    tr("Elevated keyboard helper is not active"),
+                    tr("Allow once so shortcuts work in administrator windows"),
+                    tr("Enable"),
+                    Act::ElevateKeys,
+                );
+            } else {
+                l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
+            }
         }
         Page::Ai => {
             l.section(tr("Where the numbers come from"));

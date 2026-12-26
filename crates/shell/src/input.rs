@@ -1074,7 +1074,7 @@ impl App {
     }
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
-        keys::SWITCHING.store(false, Relaxed);
+        keys::set_switching(false);
         keys::set_switcher_rect(None);
         self.st.switch.clear();
         self.switch_all.clear();

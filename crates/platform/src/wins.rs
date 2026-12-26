@@ -177,6 +177,9 @@ pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
 pub fn activate(h: isize) {
+    if crate::keys::activate_window(h) {
+        return;
+    }
     unsafe {
         let w = hwnd(h);
         // Windows refuses this for programs that run as administrator, but lets us switch to them,
@@ -297,8 +300,8 @@ fn id_of(m: HMONITOR) -> isize {
 }
 pub fn minimize(h: isize) {
     unsafe {
-        // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
-        if !ShowWindowAsync(hwnd(h), SW_MINIMIZE).as_bool() {
+        // A program that runs as administrator does not take this from us, so route via the elevated helper first.
+        if !ShowWindowAsync(hwnd(h), SW_MINIMIZE).as_bool() && !crate::keys::minimize_window(h) {
             let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
         }
     }

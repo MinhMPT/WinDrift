@@ -708,6 +708,7 @@ impl App {
             }
             Ev::Display => self.after(Tick::Display, 400),
             Ev::Resumed => {
+                keys::refresh();
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
                 for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
@@ -716,12 +717,16 @@ impl App {
                 let _ = self.to.net.send(net::Cmd::Refresh);
             }
             Ev::Visible(on) => {
+                if on {
+                    keys::refresh();
+                }
                 self.screen_time();
                 self.visible = on;
                 self.dirty |= topic::CLOCK;
             }
             Ev::Power => self.power(),
             Ev::Explorer => {
+                keys::refresh();
                 // A new taskbar knows nothing about the old one, nor about our strips.
                 if !self.run.trial {
                     taskbar::cover_again();
@@ -858,6 +863,10 @@ impl App {
         let st = &mut self.st;
         match m {
             Msg::Key(k) => self.key(k),
+            Msg::HookStatus(active) => {
+                let _ = active;
+                self.dirty |= topic::VIEW;
+            }
             Msg::Players(players) => {
                 st.players = players;
                 self.dirty |= topic::PLAYERS;
@@ -1203,16 +1212,17 @@ impl App {
     pub fn take_over(&mut self) {
         let g = &self.st.cfg.general;
         let on = !self.run.trial;
-        keys::WIN.store(on && g.win_key, Relaxed);
-        keys::ALT_TAB.store(on && g.alt_tab, Relaxed);
-        keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
-        keys::CLIPS.store(on && clips, Relaxed);
+        keys::configure(on && g.win_key, on && g.alt_tab, on && g.media_keys, on && clips);
         if on && !self.game && (g.win_key || g.alt_tab || g.media_keys || clips) {
-            keys::start(self.link.post(Msg::Key));
+            let elevated = !self.run.hands_off && g.elevated_keys;
+            keys::start_with_options(self.link.post(Msg::Key), elevated, true, Some(self.link.post(Msg::HookStatus)));
         } else {
             keys::stop();
+        }
+        if !g.elevated_keys {
+            keys::disable_elevated();
         }
         if on && g.replace_taskbar {
             taskbar::hide();
@@ -1226,6 +1236,10 @@ impl App {
             self.st.tray.clear();
         }
         self.reserve();
+    }
+    /// Explicitly request UAC authorization for the elevated keyboard hook helper.
+    pub fn elevate_keys(&mut self) {
+        keys::retry_elevated(self.link.post(Msg::Key), self.link.post(Msg::HookStatus));
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
     fn reserve(&mut self) {
@@ -1523,7 +1537,9 @@ impl App {
         }
         self.dirty |= topic::VIEW;
         if what != What::Switcher && !self.run.hands_off {
-            if let Some(h) = self.screen(monitor).map(|s| s.input) {
+            if let Some(s) = self.screen(monitor) {
+                s.raise();
+                let h = s.input;
                 let front = wins::foreground();
                 if front != h {
                     if !self.screens.iter().any(|s| s.input == front) {
@@ -2002,7 +2018,7 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.bar.reserve_space, c.bar.hide)
+            (g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, g.elevated_keys, c.bar.reserve_space, c.bar.hide)
         };
         if g(&was) != g(&now) {
             self.take_over();
@@ -2081,7 +2097,7 @@ impl App {
         self.screen_time();
         self.save();
         audio::stop_listening();
-        keys::stop();
+        keys::shutdown();
         tray::stop();
         self.screens.clear();
         if !self.run.trial {

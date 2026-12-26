@@ -234,6 +234,7 @@ pub enum Act {
     LookForUpdate,
     Update,
     ColorPicker,
+    ElevateKeys,
     Quit,
     RestartExplorer,
 }
