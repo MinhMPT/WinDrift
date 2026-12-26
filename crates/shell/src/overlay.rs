@@ -349,9 +349,6 @@ impl Overlay {
                             self.bars.Children()?.InsertAtTop(&c.visual)?;
                         }
                     }
-                    if *i == Island::Apps {
-                        s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
-                    }
                     self.bar.push((*i, s));
                 }
                 None => {
@@ -401,6 +398,15 @@ impl Overlay {
                     let r = rect_of(&p);
                     let jump = matches!(p.what, What::Menu(_)) && s.what != p.what;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| s.what == p.what).or(motion.panel()) })?;
+                    if p.what == What::Switcher {
+                        let k = self.scale;
+                        smooth_platform::keys::set_switcher_rect(Some((
+                            self.m.x + (r.x * k).round() as i32,
+                            self.m.y + (r.y * k).round() as i32,
+                            self.m.x + (r.right() * k).round() as i32,
+                            self.m.y + (r.bottom() * k).round() as i32,
+                        )));
+                    }
                 }
                 (None, Some(p)) => {
                     let r = rect_of(&p);
@@ -413,10 +419,22 @@ impl Overlay {
                     };
                     let time = if p.what == What::Switcher { motion.popover().mul_f32(0.6) } else { motion.popover() };
                     s.glass.pop_in((at.0 * self.scale, at.1 * self.scale), time)?;
+                    if p.what == What::Switcher {
+                        let k = self.scale;
+                        smooth_platform::keys::set_switcher_rect(Some((
+                            self.m.x + (r.x * k).round() as i32,
+                            self.m.y + (r.y * k).round() as i32,
+                            self.m.x + (r.right() * k).round() as i32,
+                            self.m.y + (r.bottom() * k).round() as i32,
+                        )));
+                    }
                     *slot = Some(s);
                 }
                 (Some(_), None) => {
                     let s = slot.take().unwrap();
+                    if s.what == What::Switcher {
+                        smooth_platform::keys::set_switcher_rect(None);
+                    }
                     s.glass.pop_out(motion.popover().mul_f32(0.8))?;
                     self.leaving.push((s, None));
                 }
@@ -888,7 +906,7 @@ mod tests {
     use super::*;
     #[test]
     fn floating_panels_leave_their_islands_in_place() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let mut st = State::new(Default::default(), look);
         for floating in [false, true, false] {
             st.cfg.bar.floating_panels = floating;

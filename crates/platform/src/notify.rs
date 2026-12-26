@@ -90,6 +90,40 @@ fn ask(n: &UserNotification) -> Result<Note> {
     })
 }
 
+/// Tracks dismissed/cleared notification IDs so stale snapshots from Windows never resurrect them.
+#[derive(Default)]
+struct Filter {
+    dismissed: HashSet<u32>,
+    seen: Option<HashSet<u32>>,
+    looked: Vec<u32>,
+}
+
+impl Filter {
+    fn dismiss(&mut self, id: u32) {
+        self.dismissed.insert(id);
+        self.looked.clear();
+    }
+    fn clear(&mut self, ids: impl IntoIterator<Item = u32>) {
+        let seen = self.seen.get_or_insert_with(HashSet::new);
+        for id in ids {
+            self.dismissed.insert(id);
+            seen.insert(id);
+        }
+        self.looked.clear();
+    }
+    /// Prunes dismissed IDs that Windows has finally dropped, returning only currently visible IDs.
+    fn visible_ids(&mut self, raw: &[u32]) -> Vec<u32> {
+        self.dismissed.retain(|id| raw.contains(id));
+        raw.iter().copied().filter(|id| !self.dismissed.contains(id)).collect()
+    }
+    fn record_seen(&mut self, ids: HashSet<u32>) -> Vec<u32> {
+        let new = self.seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
+        let seen = self.seen.get_or_insert_with(HashSet::new);
+        seen.extend(ids);
+        new
+    }
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("notifications", move || {
@@ -99,18 +133,39 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             post(Event::Denied);
         }
         let mut last: Vec<Note> = vec![];
-        // What there was at the last look, words or not.
-        let (mut looked, mut late): (Vec<u32>, u32) = (vec![], 0);
-        let mut seen: Option<HashSet<u32>> = None;
+        let mut filter = Filter::default();
+        let mut late: u32 = 0;
         loop {
             // The change event only works for packaged apps, so look every now and then.
             // One look costs well under a millisecond when nothing changed.
             match rx.recv_timeout(Duration::from_millis(1500)) {
                 Ok(Cmd::Remove(id)) => {
+                    filter.dismiss(id);
                     let _ = l.RemoveNotification(id);
+                    let before = last.len();
+                    last.retain(|n| n.id != id);
+                    if last.len() != before {
+                        post(Event::All(last.clone(), vec![]));
+                    }
                 }
                 Ok(Cmd::Clear) => {
+                    let mut all: Vec<u32> = last.iter().map(|n| n.id).chain(filter.looked.iter().copied()).collect();
+                    if allowed(l.GetAccessStatus()) {
+                        if let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) {
+                            all.extend((&list).into_iter().filter_map(|n| n.Id().ok()));
+                        }
+                    }
+                    all.sort_unstable();
+                    all.dedup();
+                    filter.clear(all.iter().copied());
                     let _ = l.ClearNotifications();
+                    for id in all {
+                        let _ = l.RemoveNotification(id);
+                    }
+                    if !last.is_empty() {
+                        last.clear();
+                        post(Event::All(vec![], vec![]));
+                    }
                 }
                 Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
@@ -119,8 +174,9 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 continue;
             }
             let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { continue };
-            let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
-            if seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
+            let raw_ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
+            let ids = filter.visible_ids(&raw_ids);
+            if filter.seen.is_some() && ids.len() == filter.looked.len() && ids.iter().all(|i| filter.looked.contains(i)) {
                 continue;
             }
             let mut now = match read(&ids, &last) {
@@ -129,17 +185,15 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     late += 1;
                     continue;
                 }
-                None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
+                None => list.into_iter().filter_map(|n| ask(&n).ok()).filter(|n| !filter.dismissed.contains(&n.id)).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
-            looked = if late == 0 { ids } else { vec![] };
+            filter.looked = if late == 0 { ids } else { vec![] };
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
-            let ids: HashSet<u32> = now.iter().map(|n| n.id).collect();
-            // What was there before we started is not news.
-            let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
-            seen = Some(ids);
+            let visible_set: HashSet<u32> = now.iter().map(|n| n.id).collect();
+            let new = filter.record_seen(visible_set);
             if now != last {
                 last = now.clone();
                 post(Event::All(now, new));
@@ -147,4 +201,35 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_suppresses_stale_ids_while_allowing_new_notifications() {
+        let mut f = Filter::default();
+        assert_eq!(f.visible_ids(&[1, 2]), vec![1, 2]);
+        assert!(f.record_seen([1, 2].into_iter().collect()).is_empty());
+        // Clear all existing notifications; Windows may still report them for several polls.
+        f.clear([1, 2]);
+        assert!(f.visible_ids(&[1, 2]).is_empty());
+        // A brand-new notification (id=3) still shows up as new while 1 & 2 stay hidden.
+        let vis = f.visible_ids(&[1, 2, 3]);
+        assert_eq!(vis, vec![3]);
+        let new = f.record_seen(vis.into_iter().collect());
+        assert_eq!(new, vec![3]);
+    }
+
+    #[test]
+    fn dismissed_ids_prune_once_windows_drops_them() {
+        let mut f = Filter::default();
+        f.dismiss(10);
+        assert_eq!(f.visible_ids(&[10, 11]), vec![11]);
+        assert!(f.dismissed.contains(&10));
+        // Once Windows finishes removing id=10, it leaves the dismissed set cleanly.
+        assert_eq!(f.visible_ids(&[11]), vec![11]);
+        assert!(!f.dismissed.contains(&10));
+    }
 }

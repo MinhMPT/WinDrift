@@ -15,16 +15,8 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: &'static [Category] = &[
-        Category::UtilitiesAndTools,
-        Category::Productivity,
-        Category::DeveloperTools,
-        Category::Games,
-        Category::Entertainment,
-        Category::Creativity,
-        Category::Accessibility,
-        Category::Other,
-    ];
+    pub const ALL: &'static [Category] =
+        &[Category::UtilitiesAndTools, Category::Productivity, Category::DeveloperTools, Category::Games, Category::Entertainment, Category::Creativity, Category::Accessibility, Category::Other];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -66,11 +58,7 @@ pub fn classify_with_folder(id: &str, name: &str, target: &str, folder: &str) ->
     if id_l.starts_with("steam:") {
         return Category::Games;
     }
-    let hay = if folder.is_empty() {
-        format!("{id_l} {} {}", name.to_lowercase(), target.to_lowercase())
-    } else {
-        folder.to_lowercase()
-    };
+    let hay = if folder.is_empty() { format!("{id_l} {} {}", name.to_lowercase(), target.to_lowercase()) } else { folder.to_lowercase() };
     let cat = classify_text(&hay);
     if cat == Category::Other && !folder.is_empty() {
         classify_text(&format!("{id_l} {} {}", name.to_lowercase(), target.to_lowercase()))
@@ -83,7 +71,29 @@ fn classify_text(hay: &str) -> Category {
     if has_any(hay, &["magnifier", "narrator", "on-screen keyboard", "osk", "live captions", "voice access", "accessibility", "high contrast", "ease of access"]) {
         return Category::Accessibility;
     }
-    if has_any(hay, &["xbox", "roblox", "epic games", "riot", "battle.net", "ubisoft", "minecraft", "solitaire", "casual games", "playnite", "gog galaxy", "steam", "valorant", "league of legends", "genshin", "game", "delta force", "tlauncher"]) {
+    if has_any(
+        hay,
+        &[
+            "xbox",
+            "roblox",
+            "epic games",
+            "riot",
+            "battle.net",
+            "ubisoft",
+            "minecraft",
+            "solitaire",
+            "casual games",
+            "playnite",
+            "gog galaxy",
+            "steam",
+            "valorant",
+            "league of legends",
+            "genshin",
+            "game",
+            "delta force",
+            "tlauncher",
+        ],
+    ) {
         return Category::Games;
     }
     if has_any(
@@ -271,11 +281,7 @@ pub fn group_by_category<T>(items: &[T], get: impl Fn(&T) -> (&str, &str, &str))
 
 /// Group items by Windows 11 Start category and rank both apps within each category and the
 /// categories themselves (including `Other`) by descending frecency score.
-pub fn group_by_category_ranked<T>(
-    items: &[T],
-    get: impl Fn(&T) -> (&str, &str, &str, &str),
-    score: impl Fn(&T) -> f64,
-) -> Vec<(Category, Vec<usize>)> {
+pub fn group_by_category_ranked<T>(items: &[T], get: impl Fn(&T) -> (&str, &str, &str, &str), score: impl Fn(&T) -> f64) -> Vec<(Category, Vec<usize>)> {
     let mut buckets: Vec<(Category, Vec<usize>)> = Category::ALL.iter().copied().map(|c| (c, vec![])).collect();
     for (idx, item) in items.iter().enumerate() {
         let (id, name, target, folder) = get(item);
@@ -397,13 +403,7 @@ mod tests {
 
     #[test]
     fn folds_categories_with_fewer_than_three_apps_into_other() {
-        let apps = vec![
-            ("vscode", "VS Code", ""),
-            ("wt", "Windows Terminal", ""),
-            ("docker", "Docker Desktop", ""),
-            ("spotify", "Spotify", ""),
-            ("vlc", "VLC", ""),
-        ];
+        let apps = vec![("vscode", "VS Code", ""), ("wt", "Windows Terminal", ""), ("docker", "Docker Desktop", ""), ("spotify", "Spotify", ""), ("vlc", "VLC", "")];
         let groups = group_by_category(&apps, |a| *a);
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0], (Category::DeveloperTools, vec![0, 1, 2]));
@@ -443,12 +443,7 @@ mod tests {
         let entries = collapse_folders(&all, &apps, |a| a.3);
         assert_eq!(
             entries,
-            vec![
-                StartEntry::Folder { name: "WinRAR".into(), items: vec![0, 1, 2] },
-                StartEntry::App(3),
-                StartEntry::Folder { name: "Node.js".into(), items: vec![4, 5] },
-                StartEntry::App(6),
-            ]
+            vec![StartEntry::Folder { name: "WinRAR".into(), items: vec![0, 1, 2] }, StartEntry::App(3), StartEntry::Folder { name: "Node.js".into(), items: vec![4, 5] }, StartEntry::App(6),]
         );
         // All WinRAR shortcuts stay in UtilitiesAndTools because of folder classification.
         assert_eq!(classify_with_folder("rar2", "WinRAR help", "", "WinRAR"), Category::UtilitiesAndTools);
@@ -457,8 +452,8 @@ mod tests {
 
     #[test]
     fn groups_by_letter_with_hash_first() {
-        let apps = ["7-Zip", "Antigravity", "Alpha", "Łódź App", "VS Code"];
+        let apps = ["7-Zip", "Antigravity", "Alpha", "Đồng hồ App", "VS Code"];
         let groups = group_by_letter(&apps, |a| *a);
-        assert_eq!(groups, vec![('#', vec![0]), ('A', vec![1, 2]), ('L', vec![3]), ('V', vec![4])]);
+        assert_eq!(groups, vec![('#', vec![0]), ('A', vec![1, 2]), ('D', vec![3]), ('V', vec![4])]);
     }
 }

@@ -1084,10 +1084,10 @@ impl App {
     /// Everything about how it looks: language, colours, motion.
     pub fn look(&mut self) {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
-        smooth_core::i18n::set_polish(match cfg.general.language {
-            Lang::Auto => sys.polish,
+        smooth_core::i18n::set_vietnamese(match cfg.general.language {
+            Lang::Auto => sys.vietnamese,
             Lang::En => false,
-            Lang::Pl => true,
+            Lang::Vi => true,
         });
         let dark = match cfg.look.theme {
             Theme::Dark => true,
@@ -1308,6 +1308,7 @@ impl App {
         }
         st.attention.retain(|h| owner.contains_key(h));
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
+        st.sync_opened();
         self.activated();
         if let Some(p) = &self.passing {
             if let Some(h) = self.st.wins.iter().find(|w| !w.minimized && !p.known.contains(&w.hwnd)).map(|w| w.hwnd) {
@@ -1644,6 +1645,18 @@ impl App {
         self.shown.tip = None;
         self.cancel(Tick::Tip);
         self.focus = None;
+        if let What::Menu(Menu::App(id)) = &what {
+            let target = self
+                .st
+                .app(id)
+                .map(|a| a.target.as_str())
+                .filter(|t| !t.is_empty())
+                .or_else(|| self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.exe.as_str()))
+                .unwrap_or("");
+            self.st.jump_items = smooth_platform::jumplist::for_app(id, target, 6, 4);
+        } else {
+            self.st.jump_items.clear();
+        }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
@@ -1873,8 +1886,8 @@ impl App {
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
-            Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
-            Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
+            Some(News::Updated) => self.say_update(&tr("WinDrift is now {}").replace("{}", &own), tr("Click to see what is new")),
+            Some(News::Failed(v)) => self.say_update(&tr("WinDrift {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
         }
     }
@@ -1919,7 +1932,7 @@ impl App {
             if looking {
                 return;
             }
-            self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
+            self.say_update(&tr("WinDrift {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
     /// A timer goes on in the next copy.

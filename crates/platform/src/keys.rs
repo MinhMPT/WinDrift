@@ -2,7 +2,7 @@
 //! rest of the program does, typing stays immediate.
 use crate::Post;
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -26,6 +26,8 @@ pub enum Key {
     Switch(bool),
     /// Alt released: go to the chosen window.
     SwitchDone,
+    /// Clicked outside the switcher overlay: cancel without switching windows.
+    SwitchCancel,
     /// A key pressed while the switcher is open.
     SwitchKey(u16),
     VolumeUp,
@@ -39,7 +41,27 @@ pub static VOLUME: AtomicBool = AtomicBool::new(false);
 pub static CLIPS: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+static SWITCHER_OPEN: AtomicBool = AtomicBool::new(false);
+static SWITCHER_RECT: [AtomicI32; 4] = [AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0), AtomicI32::new(0)];
 static THREAD: AtomicU32 = AtomicU32::new(0);
+
+/// Set the physical screen rect `(left, top, right, bottom)` of the visible switcher overlay,
+/// or `None` when closed so outside mouse clicks cancel it cleanly.
+pub fn set_switcher_rect(rect: Option<(i32, i32, i32, i32)>) {
+    match rect {
+        Some((l, t, r, b)) => {
+            SWITCHER_RECT[0].store(l, Relaxed);
+            SWITCHER_RECT[1].store(t, Relaxed);
+            SWITCHER_RECT[2].store(r, Relaxed);
+            SWITCHER_RECT[3].store(b, Relaxed);
+            SWITCHER_OPEN.store(true, Relaxed);
+        }
+        None => SWITCHER_OPEN.store(false, Relaxed),
+    }
+}
+fn point_in_rect(x: i32, y: i32, r: [i32; 4]) -> bool {
+    x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3]
+}
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
 
@@ -292,6 +314,25 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
+unsafe extern "system" fn mouse_hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if code == HC_ACTION as i32 && SWITCHER_OPEN.load(Relaxed) && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+            let m = &*(l.0 as *const MSLLHOOKSTRUCT);
+            let rect = [SWITCHER_RECT[0].load(Relaxed), SWITCHER_RECT[1].load(Relaxed), SWITCHER_RECT[2].load(Relaxed), SWITCHER_RECT[3].load(Relaxed)];
+            if !point_in_rect(m.pt.x, m.pt.y, rect) {
+                SWITCHING.store(false, Relaxed);
+                SWITCHER_OPEN.store(false, Relaxed);
+                STATE.with_borrow(|(_, post)| {
+                    if let Some(p) = post.as_ref() {
+                        p(Key::SwitchCancel);
+                    }
+                });
+            }
+        }
+        CallNextHookEx(None, code, w, l)
+    }
+}
+
 /// Install the hook. Does nothing if it is already there.
 pub fn start(post: Post<Key>) {
     if THREAD.load(Relaxed) != 0 {
@@ -302,10 +343,14 @@ pub fn start(post: Post<Key>) {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
+        let mh = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), None, 0);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {}
+        if let Ok(mh) = mh {
+            let _ = UnhookWindowsHookEx(mh);
+        }
         if let Ok(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }
@@ -327,6 +372,7 @@ pub fn stop() {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         SWITCHING.store(false, Relaxed);
+        SWITCHER_OPEN.store(false, Relaxed);
     }
 }
 
@@ -446,5 +492,16 @@ mod tests {
         let off = On { win: false, alt_tab: false, volume: false, clips: false, switching: false };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn outside_click_helper_detects_bounds() {
+        let r = [100, 200, 500, 400];
+        assert!(point_in_rect(100, 200, r));
+        assert!(point_in_rect(300, 300, r));
+        assert!(point_in_rect(500, 400, r));
+        assert!(!point_in_rect(99, 300, r));
+        assert!(!point_in_rect(501, 300, r));
+        assert!(!point_in_rect(300, 199, r));
+        assert!(!point_in_rect(300, 401, r));
     }
 }

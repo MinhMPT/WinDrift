@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn finds() {
         let mut s = Stash::default();
-        s.push(text("Zażółć gęślą jaźń"), 1, None);
+        s.push(text("Tiếng Việt thật đẹp"), 1, None);
         s.push(image(1), 2, Some(SHOT));
         s.push(image(2), 3, Some(Picture { shot: false, ..SHOT }));
         s.push(StashKind::Files(vec![r"C:\Trip\Beach.JPG".into(), r"C:\Trip\plan.pdf".into()]), 4, None);
@@ -342,7 +342,7 @@ mod tests {
         s.items[4].pinned = true;
         let all: Vec<u64> = s.find("", Sort::All);
         assert_eq!(all, [1, 5, 4, 3, 2], "pinned first, then the newest");
-        assert_eq!(s.find("gesla ZAZ", Sort::All), [1]);
+        assert_eq!(s.find("viet TIENG", Sort::All), [1]);
         assert_eq!(s.find("screenshot", Sort::All), [2]);
         assert_eq!(s.find("picture", Sort::All), [4, 3, 2]);
         assert_eq!(s.find("plan", Sort::All), [5, 4]);

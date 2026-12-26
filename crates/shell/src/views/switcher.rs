@@ -103,7 +103,7 @@ mod tests {
 
     #[test]
     fn each_tile_has_a_close_button_on_top_without_overlapping_thumbnail() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let mut st = State::new(Default::default(), look);
         for h in [10isize, 20isize] {
             st.wins.push(smooth_platform::wins::Win { hwnd: h, title: format!("Win {h}"), aumid: "a".into(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
@@ -126,11 +126,13 @@ mod tests {
         let gfx = smooth_compose::Gfx::new().unwrap();
         let layer = gfx.layer().unwrap();
         let mut out = Out::default();
-        layer.paint(s.0, s.1, 1.0, |p| {
-            let mut ui = Ui::new(p, &st, ctx);
-            draw(&mut ui);
-            out = ui.out;
-        }).unwrap();
+        layer
+            .paint(s.0, s.1, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui);
+                out = ui.out;
+            })
+            .unwrap();
         for h in [10isize, 20isize] {
             let win_idx = out.spots.iter().position(|sp| matches!(sp.act, Act::Window(x) if x == h)).unwrap();
             let close_idx = out.spots.iter().position(|sp| matches!(sp.act, Act::CloseWindow(x) if x == h)).unwrap();

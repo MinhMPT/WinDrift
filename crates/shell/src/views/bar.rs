@@ -288,7 +288,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Tray => return tray(f, st, ctx),
         Island::Status => {
             f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+            let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, alt: Menu, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
                 f.gap(9.0);
@@ -297,12 +297,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = rect(from, 4.0, f.x - from, f.h - 8.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(alt));
                     s.detail = detail;
                 }
             };
             if let Some(w) = &st.weather {
-                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
+                chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), Menu::Bar, &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
@@ -311,7 +311,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
             let mut net_r = None;
             let mut bat_r = None;
-            chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+            chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), Menu::Bar, &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
                     f.gap(7.0);
@@ -338,20 +338,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 if let Some(r) = net_r {
                     let tip = net_tooltip(st);
                     let s = ui.spot(r, tr("Network"), 10.0, Act::Toggle(What::Quick(Quick::Main)));
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(Menu::StatusNetwork));
                     s.detail = tip.clone();
                     s.tip = Some(tip);
                 }
                 if let Some((r, b)) = bat_r {
                     let tip = battery_tooltip(&b);
                     let s = ui.spot(r, tr("Battery"), 10.0, Act::Toggle(What::Quick(Quick::Main)));
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = Act::Open(What::Menu(Menu::StatusBattery));
                     s.detail = tip.clone();
                     s.tip = Some(tip);
                 }
             }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
-            chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+            chunk(f, tr("Home"), now, Act::Toggle(What::Home), Menu::StatusClock, &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
@@ -519,7 +519,11 @@ fn window_dots(cx: f32, bottom: f32, count: usize, active: bool, alert: bool, c:
     let first_w = if active { 11.0 } else { 4.0 };
     let rest_w = 4.0;
     let rest_col = if active {
-        if alert { c.warn.alpha(0.65) } else { c.accent.alpha(0.55) }
+        if alert {
+            c.warn.alpha(0.65)
+        } else {
+            c.accent.alpha(0.55)
+        }
     } else {
         main
     };
@@ -540,7 +544,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     f.gap(5.0);
     f.add(SLOT, |ui, r| {
         let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
+        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark(c.accent, c.dark), magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::WinX));
         s.pic = Some(START.into());
@@ -552,7 +556,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", ["okno", "okna", "okien"])) };
+            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows", "cửa sổ")) };
             let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
@@ -647,8 +651,8 @@ fn pill(f: &mut Flow, st: &State) {
             let n = list.len() as u64;
             let title = match n {
                 1 => a.title.clone(),
-                _ if waits => plural(n, "agent waits for you", "agents wait for you", ["agent czeka na Ciebie", "agenci czekają na Ciebie", "agentów czeka na Ciebie"]),
-                _ => plural(n, "agent at work", "agents at work", ["agent pracuje", "agenci pracują", "agentów pracuje"]),
+                _ if waits => plural(n, "agent waits for you", "agents wait for you", "agent đang chờ bạn"),
+                _ => plural(n, "agent at work", "agents at work", "agent đang làm việc"),
             };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
             f.add(w.clamp(60.0, 230.0), |ui, r| {
@@ -854,7 +858,7 @@ mod tests {
     #[test]
     fn icon_pill_is_compact_and_smaller_than_greeting() {
         use smooth_core::config::{Island, PillMode};
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let mut st = crate::state::State::new(Default::default(), look);
         st.user = "Minh".into();
         let sh = smooth_compose::Gfx::fonts().unwrap();
@@ -908,7 +912,7 @@ mod tests {
         let gfx = smooth_compose::Gfx::new().unwrap();
         let sh = smooth_compose::Gfx::fonts().unwrap();
         let layer = gfx.layer().unwrap();
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let mut st = crate::state::State::new(Default::default(), look);
         let ctx = crate::ui::Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
 

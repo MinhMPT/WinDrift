@@ -1,4 +1,4 @@
-//! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" → a title, a day and maybe a time.
+//! "Dentist tomorrow 3pm" / "Nha sĩ ngày mai lúc 15:30" → a title, a day and maybe a time.
 use crate::date::Date;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -9,15 +9,26 @@ pub struct Entry {
     pub minutes: Option<i64>,
 }
 
-const DAYS: [&[&str]; 7] = [
-    &["monday", "mon", "poniedziałek", "poniedzialek", "pon"],
-    &["tuesday", "tue", "wtorek", "wt"],
-    &["wednesday", "wed", "środa", "środę", "sroda", "srode", "śr"],
-    &["thursday", "thu", "czwartek", "czw"],
-    &["friday", "fri", "piątek", "piatek", "pt"],
-    &["saturday", "sat", "sobota", "sobotę", "sobote", "sob"],
-    &["sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
-];
+const DAYS: [&[&str]; 7] =
+    [&["monday", "mon", "t2"], &["tuesday", "tue", "t3"], &["wednesday", "wed", "t4"], &["thursday", "thu", "t5"], &["friday", "fri", "t6"], &["saturday", "sat", "t7"], &["sunday", "sun", "cn"]];
+
+fn two_word_day(a: &str, b: &str, today: Date) -> Option<Date> {
+    let wd = match (a, b) {
+        ("hôm" | "hom", "nay") => return Some(today),
+        ("ngày" | "ngay", "mai") => return Some(today.add(1)),
+        ("ngày" | "ngay", "kia" | "mốt" | "mot") => return Some(today.add(2)),
+        ("thứ" | "thu", "hai" | "2") => 0,
+        ("thứ" | "thu", "ba" | "3") => 1,
+        ("thứ" | "thu", "tư" | "tu" | "4") => 2,
+        ("thứ" | "thu", "năm" | "nam" | "5") => 3,
+        ("thứ" | "thu", "sáu" | "sau" | "6") => 4,
+        ("thứ" | "thu", "bảy" | "bay" | "7") => 5,
+        ("chủ" | "chu", "nhật" | "nhat") => 6,
+        _ => return None,
+    };
+    let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
+    Some(today.add(if ahead == 0 { 7 } else { ahead }))
+}
 
 fn time(tok: &str) -> Option<i64> {
     let t = tok.to_lowercase();
@@ -39,7 +50,7 @@ fn time(tok: &str) -> Option<i64> {
         Some(_) => return None,
         None => h,
     };
-    ((0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 60 + m)
+    ((0..24).contains(&h) && (0..60).contains(&m)).then(|| h * 60 + m)
 }
 
 pub fn parse(text: &str, today: Date) -> Option<Entry> {
@@ -69,10 +80,18 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
             }
         }
         if day == today {
+            if let Some(next) = toks.get(i).map(|t| t.trim_matches([',', ';']).to_lowercase()) {
+                if let Some(d) = two_word_day(&low, &next, today) {
+                    day = d;
+                    i += 1;
+                    drop_joiner(&mut words);
+                    continue;
+                }
+            }
             let hit = match low.as_str() {
-                "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "tomorrow" | "jutro" => Some(today.add(1)),
-                "pojutrze" => Some(today.add(2)),
+                "today" | "nay" => Some(today),
+                "tomorrow" | "mai" => Some(today.add(1)),
+                "mốt" | "mot" => Some(today.add(2)),
                 _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
                     let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
                     today.add(if ahead == 0 { 7 } else { ahead })
@@ -91,12 +110,12 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
 }
 
 fn drop_joiner(words: &mut Vec<&str>) {
-    if words.last().is_some_and(|w| ["at", "on", "o", "w", "we", "na", "@"].contains(&w.to_lowercase().as_str())) {
+    if words.last().is_some_and(|w| ["at", "on", "lúc", "luc", "vào", "vao", "ngày", "ngay", "@"].contains(&w.to_lowercase().as_str())) {
         words.pop();
     }
 }
 
-/// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
+/// `25`, `10m`, `1h 30m`, `90s`, `1:30`, `1 giờ 30 phút` → seconds.
 pub fn duration(text: &str) -> Option<i64> {
     let t = text.trim().to_lowercase();
     if let Ok(m) = t.parse::<i64>() {
@@ -113,9 +132,9 @@ pub fn duration(text: &str) -> Option<i64> {
             return Some(());
         }
         let k = match unit.as_str() {
-            "h" | "hr" | "hour" | "hours" | "godz" | "g" => 3600,
-            "m" | "min" | "mins" | "minutes" | "minut" => 60,
-            "s" | "sec" | "secs" | "sek" => 1,
+            "h" | "hr" | "hour" | "hours" | "giờ" | "gio" | "tiếng" | "tieng" => 3600,
+            "m" | "min" | "mins" | "minutes" | "phút" | "phut" | "p" => 60,
+            "s" | "sec" | "secs" | "giây" | "giay" => 1,
             _ => return None,
         };
         let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
@@ -134,7 +153,7 @@ pub fn duration(text: &str) -> Option<i64> {
             }
             num.push(c);
         } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
-            // "1.5h", or "2,5 min" the way it is written in Polish.
+            // "1.5h" or "2,5 phút"
             num.push(c);
         } else if c.is_alphabetic() {
             unit.push(c);
@@ -154,9 +173,10 @@ mod tests {
         let p = |s: &str| parse(s, t).map(|e| (e.title, e.day, e.minutes));
         assert_eq!(p("Dentist 3pm"), Some(("Dentist".into(), t, Some(900))));
         assert_eq!(p("Dentist at 3 pm tomorrow"), Some(("Dentist".into(), t.add(1), Some(900))));
-        assert_eq!(p("Dentysta jutro o 15:30"), Some(("Dentysta".into(), t.add(1), Some(930))));
+        assert_eq!(p("Nha sĩ ngày mai lúc 15:30"), Some(("Nha sĩ".into(), t.add(1), Some(930))));
         assert_eq!(p("Call Sam on Friday"), Some(("Call Sam".into(), t.add(1), None)));
-        assert_eq!(p("Obiad w czwartek 12.00"), Some(("Obiad".into(), t.add(7), Some(720))));
+        assert_eq!(p("Ăn trưa vào thứ năm 12:00"), Some(("Ăn trưa".into(), t.add(7), Some(720))));
+        assert_eq!(p("Họp nhóm chủ nhật 9:00"), Some(("Họp nhóm".into(), t.add(3), Some(540))));
         assert_eq!(p("Buy 2 tickets"), Some(("Buy 2 tickets".into(), t, None)));
         assert_eq!(p("15:00"), None);
         assert_eq!(p("  "), None);
@@ -167,6 +187,7 @@ mod tests {
             ("25", 1500),
             ("10m", 600),
             ("1h 30m", 5400),
+            ("1 giờ 30 phút", 5400),
             ("1h30", 0),
             ("90s", 90),
             ("1:30", 90),
@@ -175,7 +196,7 @@ mod tests {
             ("abc", 0),
             ("99999999999999999999h", 0),
             ("1.5h", 5400),
-            ("2,5 min", 150),
+            ("2,5 phút", 150),
             ("0.5 h 10m", 2400),
             ("1..5h", 0),
             ("1.5", 0),

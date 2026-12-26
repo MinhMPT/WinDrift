@@ -122,16 +122,16 @@ impl TextBox {
 mod tests {
     use super::*;
     #[test]
-    fn typing_and_deleting_polish() {
+    fn typing_and_deleting_vietnamese() {
         let mut t = TextBox::default();
-        for s in ["ż", "ó", "ł", "w", "\n"] {
+        for s in ["V", "i", "ệ", "t", "\n"] {
             t.insert(s);
         }
-        assert_eq!((t.text.as_str(), t.caret), ("żółw", 4));
+        assert_eq!((t.text.as_str(), t.caret), ("Việt", 4));
         t.delete(Move::Left);
         t.go(Move::Start, false);
         t.delete(Move::Right);
-        assert_eq!((t.text.as_str(), t.caret), ("ół", 0));
+        assert_eq!((t.text.as_str(), t.caret), ("iệ", 0));
     }
     #[test]
     fn selections() {

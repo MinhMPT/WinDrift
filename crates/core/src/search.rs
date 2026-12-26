@@ -2,17 +2,16 @@
 
 pub fn fold(c: char) -> char {
     match c.to_lowercase().next().unwrap_or(c) {
-        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a',
-        'ć' | 'ç' | 'č' => 'c',
-        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
-        'ł' => 'l',
-        'ń' | 'ñ' | 'ň' => 'n',
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' => 'o',
-        'ś' | 'š' | 'ß' => 's',
-        'ú' | 'ù' | 'û' | 'ü' | 'ů' => 'u',
-        'ź' | 'ż' | 'ž' => 'z',
-        'ý' | 'ÿ' => 'y',
+        'á' | 'à' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ấ' | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'đ' => 'd',
+        'é' | 'è' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' | 'ë' => 'e',
+        'í' | 'ì' | 'ỉ' | 'ĩ' | 'ị' | 'î' | 'ï' => 'i',
+        'ñ' => 'n',
+        'ó' | 'ò' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ố' | 'ồ' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ớ' | 'ờ' | 'ở' | 'ỡ' | 'ợ' | 'ö' | 'ø' => 'o',
+        'ß' => 's',
+        'ú' | 'ù' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' | 'û' | 'ü' => 'u',
+        'ý' | 'ỳ' | 'ỷ' | 'ỹ' | 'ỵ' | 'ÿ' => 'y',
         c => c,
     }
 }
@@ -112,7 +111,7 @@ pub fn as_url(q: &str) -> Option<String> {
     }
     let host = q.split('/').next()?;
     let tld = host.rsplit('.').next()?;
-    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
+    let known = ["com", "org", "net", "io", "dev", "vn", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
     (host.contains('.') && !host.starts_with('.') && known.contains(&tld)).then(|| format!("https://{q}"))
 }
 
@@ -124,11 +123,11 @@ mod tests {
     }
     #[test]
     fn ranks() {
-        let apps = ["Visual Studio Code", "Discord", "Disk Cleanup", "Microsoft Edge", "Settings", "Źródło", "Paint 3D", "Notepad++", "Steam"];
+        let apps = ["Visual Studio Code", "Discord", "Disk Cleanup", "Microsoft Edge", "Settings", "Cài đặt", "Paint 3D", "Notepad++", "Steam"];
         assert_eq!(best("disc", &apps), Some("Discord"));
         assert_eq!(best("vsc", &apps), Some("Visual Studio Code"));
         assert_eq!(best("code", &apps), Some("Visual Studio Code"));
-        assert_eq!(best("zrodlo", &apps), Some("Źródło"));
+        assert_eq!(best("cai dat", &apps), Some("Cài đặt"));
         assert_eq!(best("edge mic", &apps), Some("Microsoft Edge"));
         assert_eq!(best("dscrd", &apps), Some("Discord"));
         assert_eq!(best("qqq", &apps), None);
@@ -141,6 +140,6 @@ mod tests {
         assert_eq!(as_url("notes.txt"), None);
         assert_eq!(as_url("hello world.com"), None);
         assert_eq!(shortcut("yt lo fi").unwrap().1, "https://www.youtube.com/results?search_query=lo%20fi");
-        assert_eq!(encode("zażółć"), "za%C5%BC%C3%B3%C5%82%C4%87");
+        assert_eq!(encode("tiếng"), "ti%E1%BA%BFng");
     }
 }

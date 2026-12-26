@@ -22,7 +22,11 @@ const GAP: f32 = 9.0;
 const QUESTION: char = ' ';
 
 fn row_height(count: usize) -> f32 {
-    if count > 10 { COMPACT_ROW } else { ROW }
+    if count > 10 {
+        COMPACT_ROW
+    } else {
+        ROW
+    }
 }
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
@@ -44,6 +48,23 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let open = windows > 0;
             let game = id.starts_with("steam:");
             let mut v = vec![];
+            let recent: Vec<_> = st.jump_items.iter().filter(|e| !e.is_task).take(6).collect();
+            let tasks: Vec<_> = st.jump_items.iter().filter(|e| e.is_task).take(4).collect();
+            let jump_act = |e: &smooth_platform::jumplist::Entry| {
+                if e.args.is_empty() {
+                    Act::Url(e.target.clone())
+                } else {
+                    Act::LaunchCommand(e.target.clone(), e.args.clone(), false)
+                }
+            };
+            if !recent.is_empty() {
+                v.extend(recent.into_iter().map(|e| i(g::FILE, &e.title, jump_act(e))));
+                v.push(None);
+            }
+            if !tasks.is_empty() {
+                v.extend(tasks.into_iter().map(|e| i(g::PLAY, &e.title, jump_act(e))));
+                v.push(None);
+            }
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
@@ -86,14 +107,8 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::StartView => {
             use smooth_core::config::StartAppsView;
             let cur = st.cfg.search.apps_view;
-            let row = |v: StartAppsView, icon: char, label: &'static str| {
-                i(if cur == v { g::CHECK } else { icon }, label, Act::Set(std::rc::Rc::new(move |c| c.search.apps_view = v)))
-            };
-            vec![
-                row(StartAppsView::Category, g::APPS, tr("Category")),
-                row(StartAppsView::Grid, g::WINDOW, tr("Grid")),
-                row(StartAppsView::List, g::TODO, tr("List")),
-            ]
+            let row = |v: StartAppsView, icon: char, label: &'static str| i(if cur == v { g::CHECK } else { icon }, label, Act::Set(std::rc::Rc::new(move |c| c.search.apps_view = v)));
+            vec![row(StartAppsView::Category, g::APPS, tr("Category")), row(StartAppsView::Grid, g::WINDOW, tr("Grid")), row(StartAppsView::List, g::TODO, tr("List"))]
         }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
@@ -106,7 +121,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Bar => {
             let mut v = vec![];
             if st.update.newer().is_some() {
-                v = vec![i(g::DOWNLOAD, tr("Update Smooth"), Act::Open(What::Update)), None];
+                v = vec![i(g::DOWNLOAD, tr("Update WinDrift"), Act::Open(What::Update)), None];
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
@@ -160,6 +175,31 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::StatusBattery => vec![
+            i(g::BOLT, tr("Power and battery settings"), Act::Url("ms-settings:powersleep".into())),
+            i(g::LEAF, tr("Battery saver"), Act::Url("ms-settings:batterysaver".into())),
+            None,
+            i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+        ],
+        Menu::StatusNetwork => {
+            let specific = if st.net.wifi.is_some() {
+                i(g::WIFI[4], tr("Wi-Fi settings"), Act::Url("ms-settings:network-wifi".into()))
+            } else {
+                i(g::ETHERNET, tr("Ethernet settings"), Act::Url("ms-settings:network-ethernet".into()))
+            };
+            vec![
+                i(g::NETWORK, tr("Network and internet settings"), Act::Url("ms-settings:network-status".into())),
+                specific,
+                None,
+                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+            ]
+        }
+        Menu::StatusClock => vec![
+            i(g::CLOCK, tr("Adjust date and time"), Act::Url("ms-settings:dateandtime".into())),
+            i(g::GLOBE, tr("Language and region"), Act::Url("ms-settings:regionformatting".into())),
+            None,
+            i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+        ],
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };
             let mut v = vec![
@@ -233,7 +273,7 @@ mod tests {
     use super::*;
     #[test]
     fn winx_menu_has_all_17_windows_11_items_in_three_groups() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let st = State::new(Default::default(), look);
         let list = items(&st, 0, &Menu::WinX);
         assert_eq!(list.iter().filter(|x| x.is_some()).count(), 17);
@@ -251,7 +291,7 @@ mod tests {
 
     #[test]
     fn start_view_menu_has_three_selectable_modes() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let st = State::new(Default::default(), look);
         let list = items(&st, 0, &Menu::StartView);
         assert_eq!(list.len(), 3);
@@ -263,7 +303,7 @@ mod tests {
 
     #[test]
     fn bar_menu_toggles_lock_dock_layout() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let mut st = State::new(Default::default(), look);
         let unlocked = items(&st, 0, &Menu::Bar);
         let row = unlocked.iter().flatten().find(|x| x.label == "Lock dock layout").expect("Lock dock layout missing in Menu::Bar");
@@ -273,5 +313,21 @@ mod tests {
         let locked = items(&st, 0, &Menu::Bar);
         let row = locked.iter().flatten().find(|x| x.label == "Lock dock layout").unwrap();
         assert_eq!(row.glyph, g::CHECK);
+    }
+
+    #[test]
+    fn status_icon_menus_and_jump_list_items() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        assert!(items(&st, 0, &Menu::StatusBattery).iter().flatten().any(|x| matches!(&x.act, Act::Url(u) if u == "ms-settings:powersleep")));
+        assert!(items(&st, 0, &Menu::StatusNetwork).iter().flatten().any(|x| matches!(&x.act, Act::Url(u) if u == "ms-settings:network-status")));
+        assert!(items(&st, 0, &Menu::StatusClock).iter().flatten().any(|x| matches!(&x.act, Act::Url(u) if u == "ms-settings:dateandtime")));
+        st.jump_items = vec![
+            smooth_platform::jumplist::Entry { title: "Example".into(), target: r"C:\Apps\chrome.exe".into(), args: String::new(), is_task: false },
+            smooth_platform::jumplist::Entry { title: "New Incognito".into(), target: r"C:\Apps\chrome.exe".into(), args: "--incognito".into(), is_task: true },
+        ];
+        let app_menu = items(&st, 0, &Menu::App("chrome".into()));
+        assert!(app_menu.iter().flatten().any(|x| x.label == "Example" && matches!(&x.act, Act::Url(_))));
+        assert!(app_menu.iter().flatten().any(|x| x.label == "New Incognito" && matches!(&x.act, Act::LaunchCommand(_, a, false) if a == "--incognito")));
     }
 }

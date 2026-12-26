@@ -306,7 +306,7 @@ pub fn weather(link: &Link, t: &Town) {
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
-    let lang = if smooth_core::i18n::polish() { "pl" } else { "en" };
+    let lang = if smooth_core::i18n::vietnamese() { "vi" } else { "en" };
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let link = link.clone();
     thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
@@ -389,35 +389,14 @@ pub fn detect_antigravity(custom: &str) -> AntigravityInstalled {
     let cli_exe = custom_exe.or(local_agy).or(path_agy);
     let cli = cli_exe.is_some();
 
-    let app = [
-        env_path("LOCALAPPDATA", "antigravity"),
-        env_path("APPDATA", "antigravity"),
-        env_path("USERPROFILE", r".gemini\antigravity"),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|p| p.is_dir());
+    let app = [env_path("LOCALAPPDATA", "antigravity"), env_path("APPDATA", "antigravity"), env_path("USERPROFILE", r".gemini\antigravity")].into_iter().flatten().any(|p| p.is_dir());
 
-    let ide = [
-        env_path("LOCALAPPDATA", r"Programs\Antigravity"),
-        env_path("ProgramFiles", "Antigravity"),
-        env_path("APPDATA", "Antigravity IDE"),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|p| p.is_dir());
+    let ide = [env_path("LOCALAPPDATA", r"Programs\Antigravity"), env_path("ProgramFiles", "Antigravity"), env_path("APPDATA", "Antigravity IDE")].into_iter().flatten().any(|p| p.is_dir());
 
-    let vscode = [
-        env_path("USERPROFILE", r".vscode\extensions"),
-        env_path("USERPROFILE", r".vscode-insiders\extensions"),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|dir| {
-        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
-            e.file_name().to_string_lossy().to_lowercase().starts_with("google.google-antigravity-")
-        })
-    });
+    let vscode = [env_path("USERPROFILE", r".vscode\extensions"), env_path("USERPROFILE", r".vscode-insiders\extensions")]
+        .into_iter()
+        .flatten()
+        .any(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("google.google-antigravity-")));
 
     AntigravityInstalled { app, cli, ide, vscode, cli_exe }
 }
@@ -622,13 +601,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("smooth-agy-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("quota.json");
-        std::fs::write(
-            &file,
-            r#"{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-26T10:00:00Z"}]}]}"#,
-        )
-        .unwrap();
-        let mut cfg = smooth_core::config::Ai::default();
-        cfg.antigravity_path = file.to_string_lossy().into_owned();
+        std::fs::write(&file, r#"{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-26T10:00:00Z"}]}]}"#).unwrap();
+        let cfg = smooth_core::config::Ai { antigravity_path: file.to_string_lossy().into_owned(), ..Default::default() };
         let plans = antigravity(&cfg, &AntigravityInstalled::default());
         assert_eq!(plans.len(), 1);
         assert_eq!(plans[0].id, "antigravity-gemini");

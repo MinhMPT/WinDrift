@@ -190,7 +190,7 @@ fn rows(l: &mut List, p: Page) {
     match p {
         Page::General => {
             l.section(tr("Basics"));
-            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Polski" => Lang::Pl));
+            l.pick(tr("Language"), "", picks!(cfg.general.language, general.language; tr("Automatic") => Lang::Auto, "English" => Lang::En, "Tiếng Việt" => Lang::Vi));
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));
             l.pick(tr("Clock"), "", picks!(cfg.general.clock, general.clock; tr("Automatic") => Clock::Auto, "24 h" => Clock::H24, "12 h" => Clock::H12));
@@ -248,15 +248,9 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Islands"));
             l.toggle(tr("Lock dock layout"), tr("Prevent dragging or reordering islands on the bar"), cfg.bar.lock_layout, |c| c.bar.lock_layout ^= true);
             let locked = cfg.bar.lock_layout;
-            l.note(if locked {
-                tr("Unlock dock layout above to rearrange islands.")
-            } else {
-                tr("Drag islands along the bar (including the menu pill) or use the arrows below.")
-            });
+            l.note(if locked { tr("Unlock dock layout above to rearrange islands.") } else { tr("Drag islands along the bar (including the menu pill) or use the arrows below.") });
             let order = &cfg.bar.order;
-            let preset = |label: &'static str, seq: &'static [Island]| -> (&'static str, bool, Act) {
-                (label, false, Act::Set(Rc::new(move |c: &mut Config| c.bar.apply_order_preset(seq))))
-            };
+            let preset = |label: &'static str, seq: &'static [Island]| -> (&'static str, bool, Act) { (label, false, Act::Set(Rc::new(move |c: &mut Config| c.bar.apply_order_preset(seq)))) };
             let presets: [(&str, bool, Act); 4] = [
                 (tr("Reset"), false, Act::Set(Rc::new(|c: &mut Config| c.bar.order = Bar::default().order))),
                 preset(tr("Tray · Status · Menu · Apps"), &[Island::Tray, Island::Status, Island::Pill, Island::Apps]),
@@ -299,11 +293,16 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             if !order.contains(&Island::Tray) {
-                l.button(tr("Tray icons"), tr("Add tray group to dock order"), tr("Show"), Act::Set(Rc::new(|c| {
-                    if !c.bar.order.contains(&Island::Tray) {
-                        c.bar.order.insert(0, Island::Tray);
-                    }
-                })));
+                l.button(
+                    tr("Tray icons"),
+                    tr("Add tray group to dock order"),
+                    tr("Show"),
+                    Act::Set(Rc::new(|c| {
+                        if !c.bar.order.contains(&Island::Tray) {
+                            c.bar.order.insert(0, Island::Tray);
+                        }
+                    })),
+                );
             }
             l.button(tr("Choose tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
@@ -325,6 +324,11 @@ fn rows(l: &mut List, p: Page) {
                 tr("Window preview speed"),
                 tr("How quickly live thumbnails appear when pointing at an open app"),
                 picks!(cfg.bar.hover_speed, bar.hover_speed; tr("Instant") => HoverSpeed::Instant, tr("Windows") => HoverSpeed::Windows, tr("Relaxed") => HoverSpeed::Relaxed),
+            );
+            l.pick(
+                tr("Preview window order"),
+                tr("How windows are ordered when hovering an app on the bar"),
+                picks!(cfg.bar.preview_order, bar.preview_order; tr("Recent") => PreviewOrder::Recent, tr("Opened") => PreviewOrder::Opened),
             );
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
@@ -364,7 +368,11 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Start"));
             l.pick(tr("Start layout"), "", picks!(cfg.search.start_style, search.start_style; "Smooth" => StartStyle::Smooth, "Windows 11" => StartStyle::Win11));
             if cfg.search.start_style == StartStyle::Win11 {
-                l.pick(tr("All apps view"), "", picks!(cfg.search.apps_view, search.apps_view; tr("Category") => StartAppsView::Category, tr("Grid") => StartAppsView::Grid, tr("List") => StartAppsView::List));
+                l.pick(
+                    tr("All apps view"),
+                    "",
+                    picks!(cfg.search.apps_view, search.apps_view; tr("Category") => StartAppsView::Category, tr("Grid") => StartAppsView::Grid, tr("List") => StartAppsView::List),
+                );
             }
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
@@ -431,7 +439,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Where the numbers come from"));
             match st.found.t3 {
                 Some(n) => {
-                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]));
+                    let sub = format!("{} {}", tr("Found:"), plural(n as u64, "account with limits", "accounts with limits", "tài khoản có hạn mức"));
                     l.toggle("T3 Code", &sub, cfg.ai.t3, |c| c.ai.t3 ^= true)
                 }
                 None => {
@@ -468,7 +476,7 @@ fn rows(l: &mut List, p: Page) {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {
                     Some(0) => tr("No limits in there").to_string(),
-                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", ["konto z limitami", "konta z limitami", "kont z limitami"]),
+                    Some(n) => plural(*n as u64, "account with limits", "accounts with limits", "tài khoản có hạn mức"),
                     None => String::new(),
                 };
                 let gone = s.clone();
@@ -547,14 +555,14 @@ fn rows(l: &mut List, p: Page) {
             let last = || u.looked.map_or(String::new(), |t| format!("{} {}", tr("looked at"), st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
-                (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
+                (_, Some(r)) => l.button(&title, &tr("WinDrift {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
                 (Stage::Failed(e), _) => l.button(&title, e, tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
             l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
-            l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
+            l.note(tr("Free software under GPL-3.0 (derived from Smooth). Not affiliated with or endorsed by Microsoft; Windows is a trademark of Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
     }

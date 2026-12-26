@@ -13,19 +13,16 @@ const HINTS: &[&str] = &[
     "sign in",
     "sign-in",
     "2fa",
-    "kod",
-    "kodu",
-    "kodem",
-    "hasło jednorazowe",
-    "weryfik",
-    "logowani",
-    "autoryz",
-    "uwierzyteln",
-    "código",
-    "codigo",
-    "codice",
-    "bestätigung",
-    "bestatigung",
+    "mã",
+    "xác minh",
+    "xác thực",
+    "xac minh",
+    "xac thuc",
+    "đăng nhập",
+    "dang nhap",
+    "một lần",
+    "mot lan",
+    "ma xac",
 ];
 
 fn plausible(tok: &str) -> bool {
@@ -80,14 +77,14 @@ mod tests {
     #[test]
     fn finds() {
         assert_eq!(find("Your login code is 482913").as_deref(), Some("482913"));
-        assert_eq!(find("482 913 to Twój kod weryfikacyjny").as_deref(), Some("482913"));
+        assert_eq!(find("482 913 là mã xác minh của bạn").as_deref(), Some("482913"));
         assert_eq!(find("Verification code: 7KQ2XM").as_deref(), Some("7KQ2XM"));
-        assert_eq!(find("Kod: 0042. Ważny 10 minut").as_deref(), Some("0042"));
+        assert_eq!(find("Mã OTP: 0042. Có hiệu lực trong 10 phút").as_deref(), Some("0042"));
         assert_eq!(find("G-123456 is your Google verification code").as_deref(), Some("123456"));
     }
     #[test]
     fn ignores() {
-        for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"] {
+        for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Mã giảm giá cho đơn hàng 199.999 đồng", "Login from 192.168.1.10", "Order #123456 login to view"] {
             assert_eq!(find(t), None, "{t}");
         }
     }

@@ -75,7 +75,7 @@ choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
-choice!(Lang { Auto, En, Pl });
+choice!(Lang { Auto, En, Vi });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -108,6 +108,16 @@ impl Engine {
             Engine::Brave => "Brave",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewOrder {
+    /// Most recently focused window first (leftmost), matching Windows.
+    #[default]
+    Recent,
+    /// Fixed order by when each window was first opened (oldest leftmost).
+    Opened,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -211,6 +221,8 @@ pub struct Bar {
     pub pill_media: bool,
     /// How quickly hovering an app shows live window previews.
     pub hover_speed: HoverSpeed,
+    /// How windows are ordered inside the hover preview popover.
+    pub preview_order: PreviewOrder,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -364,7 +376,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            updates: false,
         }
     }
 }
@@ -402,6 +414,7 @@ impl Default for Bar {
             pill_mode: PillMode::Dynamic,
             pill_media: false,
             hover_speed: HoverSpeed::Windows,
+            preview_order: PreviewOrder::Recent,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -556,7 +569,7 @@ mod tests {
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
-        c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
+        c.weather.town = Some(Town { name: "Hà Nội".into(), region: "VN".into(), lat: 21.0, lon: 105.8 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
@@ -615,6 +628,8 @@ mod tests {
         let mut c = Config::default();
         assert!(!c.bar.pill_media);
         assert!(!c.bar.lock_layout);
+        assert!(!c.general.updates);
+        assert_eq!(c.bar.preview_order, PreviewOrder::Recent);
         assert_eq!(c.bar.pill_mode, PillMode::Dynamic);
         assert_eq!(c.bar.hover_speed, HoverSpeed::Windows);
         assert_eq!(c.search.start_style, StartStyle::Smooth);
@@ -641,6 +656,7 @@ mod tests {
         assert!(!c.ai.antigravity_enabled());
 
         c.bar.lock_layout = true;
+        c.bar.preview_order = PreviewOrder::Opened;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(saved, c);
     }

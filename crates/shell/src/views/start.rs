@@ -59,17 +59,13 @@ fn cat_card_side(area_w: f32) -> f32 {
     ((area_w - (CAT_GRID_COLS - 1) as f32 * CAT_GAP_X) / CAT_GRID_COLS as f32).max(110.0)
 }
 fn overlay_card_rect(panel: Rect) -> Rect {
-    let w = (panel.w - 84.0).min(580.0).max(260.0);
-    let h = (panel.h - 110.0).min(480.0).max(220.0);
+    let w = (panel.w - 84.0).clamp(260.0, 580.0);
+    let h = (panel.h - 110.0).clamp(220.0, 480.0);
     panel.center(w, h)
 }
 fn ranked_categories(st: &State) -> Vec<(Category, Vec<usize>)> {
     let now = smooth_platform::util::now();
-    group_by_category_ranked(
-        listed(st),
-        |a| (&a.id, &a.name, &a.target, &a.folder),
-        |a| st.usage.frecency(&a.id, now),
-    )
+    group_by_category_ranked(listed(st), |a| (&a.id, &a.name, &a.target, &a.folder), |a| st.usage.frecency(&a.id, now))
 }
 fn category_entries(st: &State, cat: Category) -> Vec<StartEntry> {
     let apps = listed(st);
@@ -217,13 +213,7 @@ pub fn draw(ui: &mut Ui) {
 
     ui.out.body = Some((a, body_height(st, a.w)));
     if win11(st) && (st.start_category.is_some() || st.start_folder.is_some()) {
-        ui.out.modal = Some(ModalSpec {
-            key: modal_key(st),
-            card: overlay_card_rect(panel),
-            origin: st.start_origin,
-            scrim: 0.48,
-            dismiss: Act::StartCategory(None),
-        });
+        ui.out.modal = Some(ModalSpec { key: modal_key(st), card: overlay_card_rect(panel), origin: st.start_origin, scrim: 0.48, dismiss: Act::StartCategory(None) });
     }
 }
 
@@ -284,11 +274,7 @@ fn tile_win11(ui: &mut Ui, r: Rect, id: &str, icon_sz: f32) {
     ui.picture(&IconRef::App(key.into()), rect(q.cx() - icon_sz / 2.0, q.y + 9.0, icon_sz, icon_sz));
     let label_y = q.y + 9.0 + icon_sz + 5.0;
     let label_h = (q.bottom() - label_y - 2.0).max(16.0);
-    ui.p.text(
-        &name,
-        rect(q.x + 2.0, label_y, q.w - 4.0, label_h),
-        TextStyle { size: 11.5, weight: 400, align: Align::Center, color: ui.c.text, wrap: true },
-    );
+    ui.p.text(&name, rect(q.x + 2.0, label_y, q.w - 4.0, label_h), TextStyle { size: 11.5, weight: 400, align: Align::Center, color: ui.c.text, wrap: true });
 }
 
 /// Draws a rounded 2x2 miniature icon box representing a subfolder (like WinRAR or Node.js).
@@ -319,11 +305,7 @@ fn folder_tile_win11(ui: &mut Ui, r: Rect, cat: Option<Category>, name: &str, it
     folder_icon_box(ui, icon_r, items, apps, 38.0, 14.0);
     let label_y = q.y + 8.0 + 40.0 + 4.0;
     let label_h = (q.bottom() - label_y - 2.0).max(16.0);
-    ui.p.text(
-        name,
-        rect(q.x + 2.0, label_y, q.w - 4.0, label_h),
-        TextStyle { size: 11.5, weight: 400, align: Align::Center, color: ui.c.text, wrap: true },
-    );
+    ui.p.text(name, rect(q.x + 2.0, label_y, q.w - 4.0, label_h), TextStyle { size: 11.5, weight: 400, align: Align::Center, color: ui.c.text, wrap: true });
 }
 
 fn recent_grid(ui: &mut Ui, a: &mut Rect, heading: &'static str) {
@@ -660,7 +642,7 @@ mod tests {
     }
 
     fn sample_state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let mut st = State::new(Default::default(), look);
         st.cfg.search.start_style = StartStyle::Win11;
         st.cfg.bar.start_pins = Some((0..20).map(|i| format!("app{i}")).collect());

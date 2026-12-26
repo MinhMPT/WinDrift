@@ -263,7 +263,7 @@ pub fn ago(st: &State, utc: i64) -> String {
         0..=59 => tr("now").into(),
         60..=3599 => format!("{} min", s / 60),
         3600..=86399 => format!("{} h", s / 3600),
-        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", ["dzień", "dni", "dni"]),
+        _ => smooth_core::i18n::plural((s / 86400) as u64, "day", "days", "ngày"),
     }
 }
 
@@ -421,7 +421,7 @@ mod tests {
 
     #[test]
     fn notifications_tab_is_first_and_default() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let st = State::new(Default::default(), look);
         assert_eq!(tabs(&st), vec![Tab::Notes, Tab::Stash, Tab::Todo]);
         assert_eq!(tab(&st), Some(Tab::Notes));
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn clear_everything_sits_fixed_above_list_for_notes_and_stash() {
         let (_q, gfx) = test_gfx();
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let chrome_layer = gfx.layer().unwrap();
         let body_layer = gfx.layer().unwrap();

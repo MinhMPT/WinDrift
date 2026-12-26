@@ -997,9 +997,7 @@ impl App {
                         let edge_y = if bottom { s.ctx.h - crate::layout::STRIP + 1.0 } else { 0.0 };
                         let start_x = s
                             .surface(Slot::Bar(Island::Apps))
-                            .and_then(|bar| {
-                                bar.page.out.spots.iter().find(|sp| matches!(sp.act, Act::Toggle(What::Start))).map(|sp| sp.r.x + bar.rect.x)
-                            })
+                            .and_then(|bar| bar.page.out.spots.iter().find(|sp| matches!(sp.act, Act::Toggle(What::Start))).map(|sp| sp.r.x + bar.rect.x))
                             .unwrap_or(crate::layout::MARGIN);
                         (start_x, edge_y)
                     });
@@ -1059,6 +1057,7 @@ impl App {
                     wins::activate(h);
                 }
             }
+            Key::SwitchCancel => self.end_switch(),
         }
     }
     fn choose(&mut self, by: isize) {
@@ -1076,6 +1075,7 @@ impl App {
     pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
+        keys::set_switcher_rect(None);
         self.st.switch.clear();
         self.switch_all.clear();
         self.st.drafts.remove(&Field::Filter);

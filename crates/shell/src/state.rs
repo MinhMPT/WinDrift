@@ -73,6 +73,10 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// Right-click context menus for status island icons.
+    StatusBattery,
+    StatusNetwork,
+    StatusClock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -358,6 +362,11 @@ pub struct State {
     pub wins: Vec<os::wins::Win>,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
+    /// Window → discovery sequence number for stable `PreviewOrder::Opened` sorting.
+    pub opened: HashMap<isize, u64>,
+    pub opened_seq: u64,
+    /// Jump List entries loaded when opening `Menu::App`.
+    pub jump_items: Vec<os::jumplist::Entry>,
     pub names: HashMap<String, String>,
     pub active: isize,
     pub attention: HashSet<isize>,
@@ -455,6 +464,9 @@ impl State {
             apps: vec![],
             wins: vec![],
             owner: Default::default(),
+            opened: Default::default(),
+            opened_seq: 0,
+            jump_items: vec![],
             names: Default::default(),
             active: 0,
             attention: Default::default(),
@@ -591,6 +603,25 @@ impl State {
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
     }
+    /// Record first-seen sequence numbers for open windows and drop closed ones.
+    pub fn sync_opened(&mut self) {
+        let alive: HashSet<isize> = self.wins.iter().map(|w| w.hwnd).collect();
+        self.opened.retain(|h, _| alive.contains(h));
+        for w in &self.wins {
+            self.opened.entry(w.hwnd).or_insert_with(|| {
+                self.opened_seq += 1;
+                self.opened_seq
+            });
+        }
+    }
+    /// The windows an app button of that screen stands for, ordered for the hover preview.
+    pub fn preview_windows(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
+        let mut list = self.windows_on(id, monitor);
+        if self.cfg.bar.preview_order == smooth_core::config::PreviewOrder::Opened {
+            list.sort_by_key(|w| self.opened.get(&w.hwnd).copied().unwrap_or(u64::MAX));
+        }
+        list
+    }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
         let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id)).collect();
@@ -676,7 +707,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -699,7 +730,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {
@@ -712,7 +743,7 @@ mod tests {
     #[test]
     fn pill_modes_and_media_toggle() {
         use smooth_core::config::PillMode;
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None });
         st.track = Some(os::media::Track {
             title: "Song".into(),
             artist: "Artist".into(),
@@ -740,5 +771,28 @@ mod tests {
             assert_eq!(st.pill(), Pill::Volume);
             st.volume_until = None;
         }
+    }
+
+    #[test]
+    fn preview_order_keeps_opened_sequence_across_focus_changes() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let mut st = State::new(Config::default(), look);
+        let mk = |h: isize| os::wins::Win { hwnd: h, title: format!("W{h}"), aumid: "app".into(), exe: String::new(), pid: 1, minimized: false, monitor: 1 };
+        st.wins = vec![mk(10), mk(20)];
+        st.owner.insert(10, "app".into());
+        st.owner.insert(20, "app".into());
+        st.sync_opened();
+        // Focus switches so 20 is now front-to-back first.
+        st.wins = vec![mk(20), mk(10)];
+        st.sync_opened();
+        let ids = |st: &State| st.preview_windows("app", 1).into_iter().map(|w| w.hwnd).collect::<Vec<_>>();
+        assert_eq!(ids(&st), vec![20, 10]);
+        st.cfg.bar.preview_order = smooth_core::config::PreviewOrder::Opened;
+        assert_eq!(ids(&st), vec![10, 20]);
+        // New window 30 arrives after 10 and 20.
+        st.wins = vec![mk(30), mk(20), mk(10)];
+        st.owner.insert(30, "app".into());
+        st.sync_opened();
+        assert_eq!(ids(&st), vec![10, 20, 30]);
     }
 }

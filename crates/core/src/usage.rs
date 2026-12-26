@@ -315,10 +315,9 @@ pub fn antigravity(json: &str, seen: i64, display: crate::config::AntigravityDis
         return vec![];
     }
     match display {
-        crate::config::AntigravityDisplay::Separate => parsed
-            .into_iter()
-            .map(|(id, short, windows)| Plan { id, name: format!("Antigravity · {short}"), maker: "Antigravity".into(), windows, seen, spare: 0 })
-            .collect(),
+        crate::config::AntigravityDisplay::Separate => {
+            parsed.into_iter().map(|(id, short, windows)| Plan { id, name: format!("Antigravity · {short}"), maker: "Antigravity".into(), windows, seen, spare: 0 }).collect()
+        }
         crate::config::AntigravityDisplay::Combined => {
             let windows: Vec<Window> = parsed.into_iter().flat_map(|(_, _, ws)| ws).collect();
             vec![Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 }]
