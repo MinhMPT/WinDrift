@@ -56,13 +56,24 @@ pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
     };
     Some((g::FOLDER, tr("Open file location"), act))
 }
+/// Where the Start Menu shortcut of an app is; falls back to `place` when there is no `.lnk`.
+pub fn start_place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
+    let is_lnk = |p: &str| p.contains(":\\") && p.to_lowercase().ends_with(".lnk");
+    match st.app(id) {
+        Some(a) if is_lnk(&a.shortcut) => return Some((g::FOLDER, tr("Open file location"), Act::Reveal(a.shortcut.clone()))),
+        Some(a) if is_lnk(&a.id) => return Some((g::FOLDER, tr("Open file location"), Act::Reveal(a.id.clone()))),
+        None if is_lnk(id) => return Some((g::FOLDER, tr("Open file location"), Act::Reveal(id.into()))),
+        _ => {}
+    }
+    place(st, id)
+}
 /// What else can be done with an app: to run it, to have it at hand, to be rid of it.
 pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     let mut run = vec![];
     if !id.starts_with("steam:") {
         run.push((g::SHIELD, tr("Run as administrator"), Act::Admin(id.into())));
     }
-    run.extend(place(st, id));
+    run.extend(start_place(st, id));
     if let Some((family, _)) = id.split_once('!') {
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }
@@ -224,6 +235,26 @@ mod tests {
         (st.apps[1].id, st.apps[1].place) = ("Notion_x!App".into(), r"C:\Apps\Notion".into());
         assert!([at, "App settings"].iter().all(|t| what(&st, "Notion_x!App").contains(t)));
         assert!(what(&st, r"D:\tool.exe").contains(&at));
+    }
+    #[test]
+    fn start_open_file_location_prefers_shortcut_over_target() {
+        let reveal = |x: Option<(char, &'static str, Act)>| match x.map(|t| t.2) {
+            Some(Act::Reveal(p)) => Some(p),
+            _ => None,
+        };
+        let mut st = state();
+        st.apps[0].target = r"C:\Notes\n.exe".into();
+        st.apps[0].shortcut = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Notes.lnk".into();
+        assert_eq!(reveal(start_place(&st, "notepad")), Some(st.apps[0].shortcut.clone()));
+        assert_eq!(reveal(place(&st, "notepad")), Some(st.apps[0].target.clone()));
+        // Subfolder-merged app whose id itself is a `.lnk`.
+        st.apps[2].id = r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Steam\Steam.lnk".into();
+        st.apps[2].target = r"C:\Steam\steam.exe".into();
+        let steam_id = st.apps[2].id.clone();
+        assert_eq!(reveal(start_place(&st, &steam_id)), Some(steam_id));
+        // App without `.lnk` falls back to its program/package location.
+        st.apps[1].target = r"C:\Apps\Notion\Notion.exe".into();
+        assert_eq!(reveal(start_place(&st, "notion")), Some(r"C:\Apps\Notion\Notion.exe".into()));
     }
     /// Reads the sources, so that no text of the interface is forgotten.
     #[test]

@@ -229,6 +229,30 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
         g::BATTERY[i.min(10)]
     }
 }
+pub(crate) fn net_tooltip(st: &State) -> String {
+    let n = &st.net;
+    if n.name.is_empty() {
+        return tr("Not connected").to_string();
+    }
+    let status = if n.online { tr("Internet access") } else { tr("No internet access") };
+    format!("{} · {status}", n.name)
+}
+pub(crate) fn battery_tooltip(b: &smooth_platform::power::Battery) -> String {
+    let mut s = if b.plugged && b.percent >= 100 && !b.charging {
+        tr("Fully charged (100%)").to_string()
+    } else if b.plugged {
+        let state = if b.charging { tr("Charging") } else { tr("Plugged in") };
+        format!("{}% · {state}", b.percent)
+    } else if let Some(m) = b.minutes {
+        format!("{}% · {} {}", b.percent, span(m as i64 * 60), tr("remaining"))
+    } else {
+        format!("{}% {}", b.percent, tr("remaining"))
+    };
+    if b.saver {
+        s = format!("{s} · {}", tr("Energy saver"));
+    }
+    s
+}
 
 fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
@@ -285,6 +309,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 });
             }
             let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+            let mut net_r = None;
+            let mut bat_r = None;
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
@@ -294,16 +320,36 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.icon(g::CAMERA, 13.0, c.good);
                     f.gap(7.0);
                 }
+                let nx = f.x;
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
+                net_r = Some(rect(nx - 3.0, 4.0, (f.x - nx) + 6.0, f.h - 8.0));
                 f.gap(8.0);
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
                 if let Some(b) = &st.battery {
                     f.gap(8.0);
+                    let bx = f.x;
                     f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
                     f.gap(3.0);
                     f.sized(&format!("{}%", b.percent), "88%", 12.5, 400, c.dim);
+                    bat_r = Some((rect(bx - 3.0, 4.0, (f.x - bx) + 6.0, f.h - 8.0), *b));
                 }
             });
+            if let Some(ui) = &mut f.ui {
+                if let Some(r) = net_r {
+                    let tip = net_tooltip(st);
+                    let s = ui.spot(r, tr("Network"), 10.0, Act::Toggle(What::Quick(Quick::Main)));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = tip.clone();
+                    s.tip = Some(tip);
+                }
+                if let Some((r, b)) = bat_r {
+                    let tip = battery_tooltip(&b);
+                    let s = ui.spot(r, tr("Battery"), 10.0, Act::Toggle(What::Quick(Quick::Main)));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = tip.clone();
+                    s.tip = Some(tip);
+                }
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
@@ -842,5 +888,58 @@ mod tests {
         assert!(three[0].0.right() < three[1].0.x && three[1].0.right() < three[2].0.x);
         let mid = (three[0].0.x + three[2].0.right()) / 2.0;
         assert!((mid - 50.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn status_icons_expose_windows_style_network_and_battery_tooltips() {
+        use smooth_core::config::Island;
+        use smooth_platform::power::Battery;
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED);
+        }
+        let _q = unsafe {
+            windows::Win32::System::WinRT::CreateDispatcherQueueController(windows::Win32::System::WinRT::DispatcherQueueOptions {
+                dwSize: std::mem::size_of::<windows::Win32::System::WinRT::DispatcherQueueOptions>() as u32,
+                threadType: windows::Win32::System::WinRT::DQTYPE_THREAD_CURRENT,
+                apartmentType: windows::Win32::System::WinRT::DQTAT_COM_STA,
+            })
+            .unwrap()
+        };
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let layer = gfx.layer().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = crate::state::State::new(Default::default(), look);
+        let ctx = crate::ui::Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+
+        assert_eq!(super::net_tooltip(&st), "Not connected");
+        st.net.name = "HomeWiFi".into();
+        st.net.online = true;
+        assert_eq!(super::net_tooltip(&st), "HomeWiFi · Internet access");
+        st.net.online = false;
+        assert_eq!(super::net_tooltip(&st), "HomeWiFi · No internet access");
+
+        assert_eq!(super::battery_tooltip(&Battery { percent: 100, charging: false, plugged: true, saver: false, minutes: None }), "Fully charged (100%)");
+        assert_eq!(super::battery_tooltip(&Battery { percent: 75, charging: true, plugged: true, saver: false, minutes: None }), "75% · Charging");
+        assert_eq!(super::battery_tooltip(&Battery { percent: 50, charging: false, plugged: false, saver: true, minutes: Some(90) }), "50% · 1h 30m remaining · Energy saver");
+
+        st.net.online = true;
+        st.battery = Some(Battery { percent: 80, charging: false, plugged: false, saver: false, minutes: Some(120) });
+        let (sw, s_h) = super::size(&st, &sh, ctx, Island::Status);
+        let mut out = crate::ui::Out::default();
+        layer
+            .paint(sw, s_h, 1.0, |p| {
+                let mut ui = crate::ui::Ui::new(p, &st, ctx);
+                super::draw(&mut ui, Island::Status);
+                out = ui.out;
+            })
+            .unwrap();
+        let qs_idx = out.spots.iter().position(|s| s.label == "Quick settings").unwrap();
+        let net_idx = out.spots.iter().position(|s| s.label == "Network").unwrap();
+        let bat_idx = out.spots.iter().position(|s| s.label == "Battery").unwrap();
+        assert!(net_idx > qs_idx && bat_idx > qs_idx, "child spots must sit above Quick settings for rposition hit-testing");
+        assert_eq!(out.spots[net_idx].tip.as_deref(), Some("HomeWiFi · Internet access"));
+        assert_eq!(out.spots[bat_idx].tip.as_deref(), Some("80% · 2h 0m remaining"));
+        assert!(out.spots[net_idx].r.right() < out.spots[bat_idx].r.x, "network and battery spots must not overlap");
     }
 }

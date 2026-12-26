@@ -189,13 +189,14 @@ fn main(ui: &mut Ui, mut a: Rect) {
     wide(ui, row[1], if saver { g::LEAF } else { g::SPEED }, tr("Power"), plan, saver, Act::Open(What::Quick(Quick::Power)), Some(Act::Open(What::Quick(Quick::Power))));
     a.cut_top(12.0);
     if let Some(s) = brightness(st, ui.ctx) {
-        ui.slider(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), Slide::Brightness(s.monitor));
+        ui.slider_labeled(a.cut_top(38.0), s.level, Some(g::SUN), tr("Brightness"), &percent(s.level), Slide::Brightness(s.monitor));
         a.cut_top(10.0);
     }
     let mut volume = a.cut_top(38.0);
     let button = volume.cut_right(38.0);
     volume.cut_right(6.0);
-    ui.slider(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), Slide::Volume);
+    let vol_text = if st.sound.muted { tr("Muted").to_string() } else { percent(st.sound.volume) };
+    ui.slider_labeled(volume, if st.sound.muted { 0.0 } else { st.sound.volume }, Some(volume_glyph(st)), tr("Volume"), &vol_text, Slide::Volume);
     a.cut_top(10.0);
 
     let label = tr("Volume mixer");
@@ -480,5 +481,49 @@ mod tests {
         st.sound.sessions = vec![smooth_platform::audio::Session { exe: String::new(), volume: 0.5, muted: false, playing: true }; 10];
         assert_eq!(size(&st, ctx, Quick::Main), closed);
         assert_eq!(session_height(&st), 560.0);
+    }
+
+    #[test]
+    fn quick_sliders_show_brightness_and_volume_percentages() {
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED);
+        }
+        let _q = unsafe {
+            windows::Win32::System::WinRT::CreateDispatcherQueueController(windows::Win32::System::WinRT::DispatcherQueueOptions {
+                dwSize: std::mem::size_of::<windows::Win32::System::WinRT::DispatcherQueueOptions>() as u32,
+                threadType: windows::Win32::System::WinRT::DQTYPE_THREAD_CURRENT,
+                apartmentType: windows::Win32::System::WinRT::DQTAT_COM_STA,
+            })
+            .unwrap()
+        };
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let layer = gfx.layer().unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        st.screens.push(smooth_platform::power::Screen { monitor: 1, level: 0.72 });
+        st.sound.volume = 0.45;
+        st.sound.muted = false;
+        let paint = |st: &State| {
+            let (pw, ph) = size(st, ctx, Quick::Main);
+            let mut out = Out::default();
+            layer
+                .paint(pw, ph, 1.0, |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    draw(&mut ui, Quick::Main);
+                    out = ui.out;
+                })
+                .unwrap();
+            out
+        };
+        let out = paint(&st);
+        let b = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Brightness(1)))).unwrap();
+        let v = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap();
+        assert_eq!(b.detail, "72%");
+        assert_eq!(v.detail, "45%");
+        st.sound.muted = true;
+        let out = paint(&st);
+        let v = out.spots.iter().find(|s| matches!(s.act, Act::Slide(Slide::Volume))).unwrap();
+        assert_eq!(v.detail, "Muted");
     }
 }

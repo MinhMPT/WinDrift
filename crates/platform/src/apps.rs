@@ -28,6 +28,8 @@ pub struct App {
     pub place: String,
     /// Immediate Start Menu\Programs subfolder name when grouped (e.g. "WinRAR", "Node.js").
     pub folder: String,
+    /// Path to the Start Menu `.lnk` shortcut for this app, when one exists.
+    pub shortcut: String,
     pub remove: Remove,
 }
 
@@ -108,8 +110,9 @@ pub fn installed() -> Vec<App> {
     v
 }
 
-/// Group Start Menu\Programs subfolder shortcuts (e.g. WinRAR, Node.js, Git) by their immediate
-/// subfolder name so Windows 11 Start can display them as expandable folder tiles.
+/// Attach Start Menu\Programs `.lnk` shortcut paths to installed apps, and group
+/// subfolder shortcuts (e.g. WinRAR, Node.js, Git) by their immediate subfolder name
+/// so Windows 11 Start can display them as expandable folder tiles.
 fn merge_start_menu_folders(apps: &mut Vec<App>) {
     const SKIP: &[&str] = &[
         "startup",
@@ -127,47 +130,62 @@ fn merge_start_menu_folders(apps: &mut Vec<App>) {
         let l = t.to_lowercase();
         l.ends_with("\\cmd.exe") || l.ends_with("\\powershell.exe") || l.ends_with("\\msiexec.exe") || l.ends_with("\\explorer.exe") || l.ends_with("\\wt.exe")
     };
+    let find_match = |apps: &mut Vec<App>, target_l: &str, name_key: &str| -> Option<usize> {
+        if !target_l.is_empty() && !shared_host(target_l) {
+            if let Some(i) = apps.iter().position(|a| !a.target.is_empty() && a.target.to_lowercase() == target_l) {
+                return Some(i);
+            }
+        }
+        apps.iter().position(|a| a.name.to_lowercase() == name_key)
+    };
     let roots = [
         std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs")),
         std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs")),
     ];
     let mut seen_entries: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     for root in roots.into_iter().flatten() {
-        let Ok(dirs) = std::fs::read_dir(&root) else { continue };
-        for entry in dirs.flatten() {
+        let Ok(entries) = std::fs::read_dir(&root) else { continue };
+        for entry in entries.flatten() {
             let path = entry.path();
             if !path.is_dir() {
+                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                    let base = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    if base.is_empty() {
+                        continue;
+                    }
+                    let lnk_str = path.to_string_lossy().into_owned();
+                    let target_l = link_target(&lnk_str).unwrap_or_default().to_lowercase();
+                    let name_key = base.to_lowercase();
+                    if let Some(idx) = find_match(apps, &target_l, &name_key) {
+                        if apps[idx].shortcut.is_empty() {
+                            apps[idx].shortcut = lnk_str;
+                        }
+                    }
+                }
                 continue;
             }
             let dir_name = entry.file_name().to_string_lossy().into_owned();
-            if SKIP.iter().any(|s| dir_name.eq_ignore_ascii_case(s)) {
-                continue;
-            }
             let mut lnks: Vec<(String, PathBuf)> = vec![];
             collect_lnks(&path, &mut lnks);
-            if lnks.len() < 2 {
-                continue;
-            }
+            let group = !SKIP.iter().any(|s| dir_name.eq_ignore_ascii_case(s)) && lnks.len() >= 2;
             let dir_key = dir_name.to_lowercase();
             for (base, lnk_path) in lnks {
                 let name_key = base.to_lowercase();
-                if !seen_entries.insert((dir_key.clone(), name_key.clone())) {
+                if group && !seen_entries.insert((dir_key.clone(), name_key.clone())) {
                     continue;
                 }
                 let lnk_str = lnk_path.to_string_lossy().into_owned();
                 let target = link_target(&lnk_str).unwrap_or_default();
                 let target_l = target.to_lowercase();
-                let matched = apps.iter_mut().find(|a| {
-                    let match_target = !target_l.is_empty() && !shared_host(&target_l) && a.target.to_lowercase() == target_l;
-                    let match_name = a.name.to_lowercase() == name_key;
-                    match_target || match_name
-                });
-                if let Some(existing) = matched {
-                    if existing.folder.is_empty() {
-                        existing.folder = dir_name.clone();
+                if let Some(idx) = find_match(apps, &target_l, &name_key) {
+                    if apps[idx].shortcut.is_empty() {
+                        apps[idx].shortcut = lnk_str;
                     }
-                } else {
-                    apps.push(App { id: lnk_str, name: base, target, place: String::new(), folder: dir_name.clone(), remove: Remove::No });
+                    if group && apps[idx].folder.is_empty() {
+                        apps[idx].folder = dir_name.clone();
+                    }
+                } else if group {
+                    apps.push(App { id: lnk_str.clone(), name: base, target, place: String::new(), folder: dir_name.clone(), shortcut: lnk_str, remove: Remove::No });
                 }
             }
         }

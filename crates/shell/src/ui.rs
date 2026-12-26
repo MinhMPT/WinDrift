@@ -277,6 +277,10 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// A thick slider with an icon inside.
     pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
+        self.slider_labeled(r, value, glyph, label, "", slide);
+    }
+    /// A thick slider with an icon on the left and a dual-tone value label on the right.
+    pub fn slider_labeled(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, shown: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
         self.p.fill(r, q, self.c.track);
@@ -285,10 +289,20 @@ impl<'a, 'p> Ui<'a, 'p> {
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
         }
+        if !shown.is_empty() {
+            let tr_r = rect(r.x + r.h, r.y, (r.w - r.h - 14.0).max(0.0), r.h);
+            self.p.text(shown, tr_r, Ui::style(12.0, 600, self.c.dim, Align::Right));
+            self.p.clip(fill);
+            self.p.text(shown, tr_r, Ui::style(12.0, 600, self.c.on_accent, Align::Right));
+            self.p.unclip();
+        }
         let s = self.spot(r, label, q, Act::Slide(slide));
         s.role = Role::Slider;
         s.glow = None;
         s.value = v;
+        if !shown.is_empty() {
+            s.detail = shown.into();
+        }
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
