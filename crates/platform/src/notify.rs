@@ -1,10 +1,10 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{face, lines, link, silent, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
@@ -23,6 +23,8 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    /// Whether the notification asked not to play a sound (`<audio silent="true"/>`).
+    pub silent: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -60,6 +62,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
+            silent: silent(&xml),
         });
     }
     Some(out)
@@ -87,7 +90,26 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        silent: false,
     })
+}
+
+/// Plays the Windows notification sound asynchronously without blocking the UI thread.
+/// Uses the active Windows Sound Scheme (`Notification.Default`) and falls back to
+/// `%SystemRoot%\Media\Windows Notify System Generic.wav` if the scheme alias is silent/unset.
+pub fn play_sound() {
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
+    unsafe {
+        if PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT).as_bool() {
+            return;
+        }
+        let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let wav = root.join(r"Media\Windows Notify System Generic.wav");
+        if wav.is_file() {
+            let path = HSTRING::from(wav.as_os_str());
+            let _ = PlaySoundW(&path, None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        }
+    }
 }
 
 /// Tracks dismissed/cleared notification IDs so stale snapshots from Windows never resurrect them.

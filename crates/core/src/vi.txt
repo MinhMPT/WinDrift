@@ -297,6 +297,8 @@ Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”,
 Do not disturb = Không làm phiền
 New ones wait quietly in the home panel = Thông báo mới sẽ chờ sẵn trong bảng chính
 Show in the pill = Hiện trên viên thuốc
+Play sound = Phát âm thanh
+Plays the Windows notification chime for new alerts = Phát tiếng thông báo mặc định của Windows khi có thông báo mới
 For how long = Thời gian hiển thị
 Offer login codes = Gợi ý mã đăng nhập
 A code from a message is one click from the clipboard = Sao chép mã xác minh từ tin nhắn chỉ với một lần bấm

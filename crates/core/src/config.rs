@@ -314,6 +314,7 @@ pub struct SearchCfg {
 #[serde(default)]
 pub struct Alerts {
     pub do_not_disturb: bool,
+    pub sound: bool,
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
@@ -441,7 +442,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, sound: true, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -629,6 +630,8 @@ mod tests {
         assert!(!c.bar.pill_media);
         assert!(!c.bar.lock_layout);
         assert!(!c.general.updates);
+        assert!(c.alerts.sound);
+        assert!(!Config::parse("[alerts]\nsound = false\n").alerts.sound);
         assert_eq!(c.bar.preview_order, PreviewOrder::Recent);
         assert_eq!(c.bar.pill_mode, PillMode::Dynamic);
         assert_eq!(c.bar.hover_speed, HoverSpeed::Windows);

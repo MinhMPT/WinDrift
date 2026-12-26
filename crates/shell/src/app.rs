@@ -195,6 +195,8 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    /// When the last notification chime played (coalesces bursts).
+    last_sound: Option<Instant>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -294,6 +296,7 @@ impl App {
             listening: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            last_sound: None,
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -1695,6 +1698,13 @@ impl App {
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
+    fn chime(&mut self, silent: bool) {
+        let now = Instant::now();
+        if should_play_sound(self.st.cfg.alerts.sound, self.quiet(), self.game, silent, self.last_sound, now) {
+            self.last_sound = Some(now);
+            notify::play_sound();
+        }
+    }
     /// Let the pill say something.
     pub fn toast(&mut self, n: notify::Note) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
@@ -1709,6 +1719,7 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
+        self.chime(n.silent);
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
@@ -1726,7 +1737,7 @@ impl App {
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, silent: false };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -1808,7 +1819,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, silent: false });
                 }
             }
         }
@@ -1828,6 +1839,9 @@ impl App {
             }
         }
         if self.st.cfg.ai.warn && !self.quiet() {
+            if !news.is_empty() {
+                self.chime(false);
+            }
             for (name, t, w) in news {
                 let what = crate::views::widgets::window_name(&w);
                 let limit = |used| crate::views::bar::limit(&self.st.cfg.ai, used);
@@ -1856,6 +1870,7 @@ impl App {
         }
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
+        self.chime(false);
         if let Some(t) = &mut self.st.toast {
             (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
         }
@@ -1894,6 +1909,7 @@ impl App {
     /// A word about a version; a click on it shows more.
     fn say_update(&mut self, title: &str, body: &str) {
         self.say(title, body);
+        self.chime(false);
         if let Some(t) = &mut self.st.toast {
             t.to = To::Update;
             t.until += Duration::from_secs(6);
@@ -2084,6 +2100,13 @@ impl App {
     }
 }
 
+/// Minimum gap between two notification chimes to avoid overlapping audio bursts.
+const SOUND_COOLDOWN: Duration = Duration::from_secs(1);
+
+fn should_play_sound(enabled: bool, quiet: bool, game: bool, silent: bool, last: Option<Instant>, now: Instant) -> bool {
+    enabled && !quiet && !game && !silent && last.is_none_or(|t| now.saturating_duration_since(t) >= SOUND_COOLDOWN)
+}
+
 /// Start the interface and stay in it until the end.
 pub fn start(run: Run) -> Result<()> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
@@ -2094,4 +2117,24 @@ pub fn start(run: Run) -> Result<()> {
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
     App::new(run)?.main_loop();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notification_sound_respects_quiet_game_silent_and_cooldown() {
+        let now = Instant::now();
+        let long_ago = now.checked_sub(Duration::from_secs(2));
+        let just_now = now.checked_sub(Duration::from_millis(400));
+
+        assert!(should_play_sound(true, false, false, false, None, now));
+        assert!(should_play_sound(true, false, false, false, long_ago, now));
+        assert!(!should_play_sound(false, false, false, false, None, now));
+        assert!(!should_play_sound(true, true, false, false, None, now));
+        assert!(!should_play_sound(true, false, true, false, None, now));
+        assert!(!should_play_sound(true, false, false, true, None, now));
+        assert!(!should_play_sound(true, false, false, false, just_now, now));
+    }
 }

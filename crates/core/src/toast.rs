@@ -61,6 +61,24 @@ pub fn face(xml: &str) -> Option<Face> {
     None
 }
 
+/// Whether the notification asks Windows not to play a sound (`<audio silent="true"/>`).
+pub fn silent(xml: &str) -> bool {
+    let mut rest = xml;
+    while let Some(i) = rest.find("<audio") {
+        rest = &rest[i + 6..];
+        let Some(end) = end_of_tag(rest) else { break };
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if !tag.is_empty() && !tag.starts_with(|c: char| c.is_whitespace() || c == '/') {
+            continue;
+        }
+        if attr(tag, "silent").is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+            return true;
+        }
+    }
+    false
+}
+
 /// Where a click on it leads, if that is an address anybody can open. Everything else in `launch` is
 /// for the program that sent it.
 pub fn link(xml: &str) -> Option<String> {
@@ -207,6 +225,17 @@ mod tests {
             "<image placement=\"appLogoOverride\" src=\"ą",
         ] {
             assert_eq!(face(x), None, "{x}");
+        }
+    }
+    #[test]
+    fn reads_silent_audio() {
+        assert!(silent(r#"<toast><audio silent="true"/></toast>"#));
+        assert!(silent(r#"<toast><audio src="ms-winsoundevent:Notification.Default" silent = 'True'/></toast>"#));
+        assert!(!silent(r#"<toast><audio silent="false"/></toast>"#));
+        assert!(!silent(r#"<toast><visual><text>hi</text></visual></toast>"#));
+        assert!(!silent(r#"<toast><audios silent="true"/></toast>"#));
+        for x in ["", "<audio", "<audio silent="] {
+            assert!(!silent(x), "{x}");
         }
     }
 }

@@ -483,7 +483,7 @@ mod tests {
 
         // Non-empty Notes puts Clear everything above the scrollable body, not inside it.
         st.tab = Tab::Notes;
-        st.notes.push(smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: "mail".into(), title: "Hi".into(), body: "Body".into(), at: 0, face: None, link: None });
+        st.notes.push(smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: "mail".into(), title: "Hi".into(), body: "Body".into(), at: 0, face: None, link: None, silent: false });
         let (chrome, body_out) = paint(&st);
         let (body_r, _) = chrome.body.unwrap();
         let clear = chrome.spots.iter().find(|s| matches!(s.act, Act::NotesClear)).expect("notes clear button must be fixed in draw()");
