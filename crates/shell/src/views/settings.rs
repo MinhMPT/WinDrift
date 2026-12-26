@@ -246,8 +246,49 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
-            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            l.note(tr("Drag islands along the bar (including the menu pill) or use the arrows below."));
+            let order = &cfg.bar.order;
+            let preset = |label: &'static str, seq: &'static [Island]| -> (&'static str, bool, Act) {
+                (label, false, Act::Set(Rc::new(move |c: &mut Config| c.bar.apply_order_preset(seq))))
+            };
+            let presets: [(&str, bool, Act); 4] = [
+                (tr("Reset"), false, Act::Set(Rc::new(|c: &mut Config| c.bar.order = Bar::default().order))),
+                preset(tr("Tray · Status · Menu · Apps"), &[Island::Tray, Island::Status, Island::Pill, Island::Apps]),
+                preset(tr("Apps · Menu · Status · Tray"), &[Island::Apps, Island::Pill, Island::Status, Island::Tray]),
+                preset(tr("Menu · Apps · Status · Tray"), &[Island::Pill, Island::Apps, Island::Status, Island::Tray]),
+            ];
+            let pr = l.a.cut_top(42.0).inset(0.0, 4.0);
+            if !l.dry {
+                let cols = pr.columns(presets.len(), 6.0);
+                for (r, (label, _, act)) in cols.into_iter().zip(presets) {
+                    l.ui.button(r, None, label, Kind::Normal, act);
+                }
+            }
+            for (idx, &i) in order.iter().enumerate() {
+                let title = island_name(i);
+                let sub = if i == Island::Tray && cfg.bar.tray_pins.is_empty() { tr("Hidden until a tray icon is pinned") } else { "" };
+                let r = l.card(title, sub, 76.0);
+                if let Some(r) = r {
+                    let mut q = r.inset(ROW_PAD, 0.0);
+                    let right = q.cut_right(32.0).center(30.0, 30.0);
+                    q.cut_right(6.0);
+                    let left = q.cut_right(32.0).center(30.0, 30.0);
+                    if idx > 0 {
+                        l.ui.icon_button(left, g::LEFT, tr("Move left"), Act::Set(Rc::new(move |c| c.bar.move_island(i, -1)))).detail = title.into();
+                    }
+                    if idx + 1 < order.len() {
+                        l.ui.icon_button(right, g::RIGHT, tr("Move right"), Act::Set(Rc::new(move |c| c.bar.move_island(i, 1)))).detail = title.into();
+                    }
+                }
+            }
+            if !order.contains(&Island::Tray) {
+                l.button(tr("Tray icons"), tr("Add tray group to dock order"), tr("Show"), Act::Set(Rc::new(|c| {
+                    if !c.bar.order.contains(&Island::Tray) {
+                        c.bar.order.insert(0, Island::Tray);
+                    }
+                })));
+            }
+            l.button(tr("Choose tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
@@ -255,7 +296,19 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
+            l.section(tr("Menu button"));
+            l.pick(
+                tr("Resting display"),
+                tr("Temporary alerts like volume and notifications still appear briefly"),
+                picks!(cfg.bar.pill_mode, bar.pill_mode; tr("Dynamic") => PillMode::Dynamic, tr("Greeting") => PillMode::Greeting, tr("Icon only") => PillMode::Icon),
+            );
+            l.toggle(tr("Show music on the bar"), tr("Display the playing track inside the menu pill"), cfg.bar.pill_media, |c| c.bar.pill_media ^= true);
             l.section(tr("Apps"));
+            l.pick(
+                tr("Window preview speed"),
+                tr("How quickly live thumbnails appear when pointing at an open app"),
+                picks!(cfg.bar.hover_speed, bar.hover_speed; tr("Instant") => HoverSpeed::Instant, tr("Windows") => HoverSpeed::Windows, tr("Relaxed") => HoverSpeed::Relaxed),
+            );
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
                 let size = cfg.bar.icon_size;
@@ -276,9 +329,9 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("What the pill opens"));
             l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
+            l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
-            l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
@@ -292,6 +345,10 @@ fn rows(l: &mut List, p: Page) {
             );
             l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
             l.section(tr("Start"));
+            l.pick(tr("Start layout"), "", picks!(cfg.search.start_style, search.start_style; "Smooth" => StartStyle::Smooth, "Windows 11" => StartStyle::Win11));
+            if cfg.search.start_style == StartStyle::Win11 {
+                l.pick(tr("All apps view"), "", picks!(cfg.search.apps_view, search.apps_view; tr("Category") => StartAppsView::Category, tr("Grid") => StartAppsView::Grid, tr("List") => StartAppsView::List));
+            }
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
@@ -322,7 +379,7 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Keys => {
             l.section(tr("Taken over from Windows"));
-            l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+S"), cfg.general.win_key, |c| c.general.win_key ^= true);
+            l.toggle(tr("Windows key"), tr("Start, Win+1–9, Win+A, Win+B, Win+S, Win+X"), cfg.general.win_key, |c| c.general.win_key ^= true);
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
@@ -338,6 +395,7 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + Shift + 1…9", tr("New window of that app")),
                 ("Win + A", tr("Quick settings")),
                 ("Win + B", tr("Apps in the background")),
+                ("Win + X", tr("Power user menu")),
                 ("Win + V", tr("What you copied")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
@@ -369,6 +427,26 @@ fn rows(l: &mut List, p: Page) {
                 l.button("Claude Code", tr("Reads your limits from its status line, never your account"), tr("Connect"), Act::ClaudeSetup);
             }
             l.toggle("Codex", tr("Reads what it writes down on this PC"), cfg.ai.codex, |c| c.ai.codex ^= true);
+            l.section("Antigravity");
+            let ag = &st.found.antigravity;
+            let status = |found: bool, needs_cli: bool| -> &'static str {
+                match (found, needs_cli) {
+                    (true, true) => tr("Found (needs agy CLI or JSON path)"),
+                    (true, false) => tr("Found on this PC"),
+                    (false, _) => tr("Not on this PC"),
+                }
+            };
+            l.toggle("Antigravity CLI", if ag.cli { tr("Found: agy usage") } else { tr("Not on this PC") }, cfg.ai.antigravity_cli, |c| c.ai.antigravity_cli ^= true);
+            l.toggle("Antigravity App", status(ag.app, !ag.cli), cfg.ai.antigravity_app, |c| c.ai.antigravity_app ^= true);
+            l.toggle("Antigravity Desktop IDE", status(ag.ide, !ag.cli), cfg.ai.antigravity_ide, |c| c.ai.antigravity_ide ^= true);
+            l.toggle("Antigravity (VS Code)", status(ag.vscode, !ag.cli), cfg.ai.antigravity_vscode, |c| c.ai.antigravity_vscode ^= true);
+            l.pick(
+                tr("Antigravity layout"),
+                "",
+                picks!(cfg.ai.antigravity_display, ai.antigravity_display; tr("Two cards") => AntigravityDisplay::Separate, tr("One card") => AntigravityDisplay::Combined),
+            );
+            l.field(tr("Antigravity CLI or JSON"), tr("Optional custom path to agy.exe or exported quota JSON"), Field::AntigravityPath, "C:\\…\\agy.exe");
+            l.section(tr("Other sources"));
             for (i, s) in cfg.ai.sources.iter().enumerate() {
                 let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
                 let sub = match st.found.own.get(i) {

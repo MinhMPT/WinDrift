@@ -249,6 +249,83 @@ pub fn own(json: &str, from: &str, seen: i64) -> Vec<Plan> {
     list.iter().filter_map(plan).collect()
 }
 
+/// Output of `agy usage --json` (also accepts a bare `data` object or `{"groups": [...]}`).
+pub fn antigravity(json: &str, seen: i64, display: crate::config::AntigravityDisplay) -> Vec<Plan> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    let groups = v.pointer("/command/data/groups").or_else(|| v.pointer("/data/groups")).or_else(|| v.get("groups")).and_then(Value::as_array);
+    let Some(groups) = groups else { return vec![] };
+
+    let mut parsed: Vec<(String, String, Vec<Window>)> = vec![];
+    for g in groups {
+        let raw_name = g.get("name").and_then(Value::as_str).unwrap_or_default();
+        let lower = raw_name.to_lowercase();
+        let (id, short) = if lower.contains("gemini") {
+            ("antigravity-gemini".to_string(), "Gemini".to_string())
+        } else if lower.contains("claude") || lower.contains("gpt") || lower.contains("3p") {
+            ("antigravity-3p".to_string(), "Claude & GPT".to_string())
+        } else {
+            let slug: String = lower.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+            (format!("antigravity-{}", slug.trim_matches('-')), raw_name.to_string())
+        };
+        let Some(buckets) = g.get("buckets").and_then(Value::as_array) else { continue };
+        let mut windows: Vec<Window> = buckets
+            .iter()
+            .filter_map(|b| {
+                let used = if let Some(rem) = num(b, &["remaining_fraction"]) {
+                    ((1.0 - rem.clamp(0.0, 1.0)) * 100.0).clamp(0.0, 100.0) as f32
+                } else if let Some(u) = num(b, &["used_fraction"]) {
+                    (u.clamp(0.0, 1.0) * 100.0) as f32
+                } else {
+                    num(b, &["used_percent", "used_percentage"])?.clamp(0.0, 100.0) as f32
+                };
+                let win_tag = b.get("window").and_then(Value::as_str).unwrap_or_default().to_lowercase();
+                let length = match win_tag.as_str() {
+                    "5h" | "five_hour" | "session" => 5 * 3600,
+                    "daily" | "1d" => DAY,
+                    "weekly" | "7d" | "week" => 7 * DAY,
+                    "monthly" | "30d" | "month" => 30 * DAY,
+                    _ => 0,
+                };
+                let resets_at = b.get("reset_time").or_else(|| b.get("resets_at")).and_then(moment).unwrap_or(0);
+                let label = match display {
+                    crate::config::AntigravityDisplay::Separate => String::new(),
+                    crate::config::AntigravityDisplay::Combined => {
+                        let part = match length {
+                            l if l > 0 && l < DAY => "5h",
+                            DAY => "Daily",
+                            l if l == 7 * DAY => "Weekly",
+                            l if l > 7 * DAY => "Monthly",
+                            _ => b.get("name").and_then(Value::as_str).unwrap_or("Limit"),
+                        };
+                        format!("{short} · {part}")
+                    }
+                };
+                Some(Window { label, used, resets_at, length })
+            })
+            .collect();
+        if windows.is_empty() {
+            continue;
+        }
+        // Always list shorter session window before weekly window.
+        windows.sort_by_key(|w| if w.length == 0 { i64::MAX } else { w.length });
+        parsed.push((id, short, windows));
+    }
+
+    if parsed.is_empty() {
+        return vec![];
+    }
+    match display {
+        crate::config::AntigravityDisplay::Separate => parsed
+            .into_iter()
+            .map(|(id, short, windows)| Plan { id, name: format!("Antigravity · {short}"), maker: "Antigravity".into(), windows, seen, spare: 0 })
+            .collect(),
+        crate::config::AntigravityDisplay::Combined => {
+            let windows: Vec<Window> = parsed.into_iter().flat_map(|(_, _, ws)| ws).collect();
+            vec![Plan { id: "antigravity".into(), name: "Antigravity".into(), maker: "Antigravity".into(), windows, seen, spare: 0 }]
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,5 +400,45 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+
+    const AGY: &str = r#"{"conversation_id":"","status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+        {"name":"Gemini Models","buckets":[
+            {"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.95,"reset_time":"2026-12-28T15:59:35Z"},
+            {"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.88,"reset_time":"2026-12-26T10:26:25Z"}
+        ]},
+        {"name":"Claude and GPT models","buckets":[
+            {"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.41,"reset_time":"2026-12-29T17:08:19Z"},
+            {"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1}
+        ]}
+    ]}}}"#;
+
+    #[test]
+    fn reads_antigravity_separate_and_combined() {
+        use crate::config::AntigravityDisplay;
+        let sep = antigravity(AGY, 123, AntigravityDisplay::Separate);
+        assert_eq!(sep.len(), 2);
+        assert_eq!((sep[0].id.as_str(), sep[0].name.as_str(), sep[0].maker.as_str()), ("antigravity-gemini", "Antigravity · Gemini", "Antigravity"));
+        assert_eq!(sep[0].windows.len(), 2);
+        assert_eq!(sep[0].windows[0].length, 5 * 3600);
+        assert!((sep[0].windows[0].used - 12.0).abs() < 0.01);
+        assert_eq!(sep[0].windows[1].length, 7 * DAY);
+        assert!((sep[0].windows[1].used - 5.0).abs() < 0.01);
+        assert_eq!(sep[0].windows[0].label, "");
+        assert_eq!(sep[1].id, "antigravity-3p");
+        assert_eq!(sep[1].name, "Antigravity · Claude & GPT");
+        assert_eq!((sep[1].windows[0].used, sep[1].windows[0].resets_at), (0.0, 0));
+        assert!((sep[1].windows[1].used - 59.0).abs() < 0.01);
+
+        let comb = antigravity(AGY, 123, AntigravityDisplay::Combined);
+        assert_eq!(comb.len(), 1);
+        assert_eq!((comb[0].id.as_str(), comb[0].name.as_str(), comb[0].windows.len()), ("antigravity", "Antigravity", 4));
+        assert_eq!(comb[0].windows[0].label, "Gemini · 5h");
+        assert_eq!(comb[0].windows[1].label, "Gemini · Weekly");
+        assert_eq!(comb[0].windows[2].label, "Claude & GPT · 5h");
+        assert_eq!(comb[0].windows[3].label, "Claude & GPT · Weekly");
+
+        assert!(antigravity("not json", 0, AntigravityDisplay::Separate).is_empty());
+        assert!(antigravity("{}", 0, AntigravityDisplay::Combined).is_empty());
     }
 }

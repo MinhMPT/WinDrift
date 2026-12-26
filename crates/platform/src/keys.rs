@@ -18,6 +18,8 @@ pub enum Key {
     Quick,
     Tray,
     Search,
+    /// Win+X: Windows power user menu.
+    WinX,
     /// Win+V: what was copied.
     Clips,
     /// Alt+Tab pressed; true goes backwards.
@@ -198,6 +200,7 @@ impl Machine {
                     0x42 if !self.shift => Some(Key::Tray),
                     // Win+Shift+S is a screenshot and stays with Windows.
                     0x53 | 0x51 if !self.shift => Some(Key::Search),
+                    0x58 if !self.shift => Some(Key::WinX),
                     _ => None,
                 };
                 if let Some(k) = k {
@@ -233,6 +236,12 @@ fn press(v: VIRTUAL_KEY, up: bool) -> INPUT {
 pub fn paste() {
     unsafe {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
+    }
+}
+/// Press Win+D to toggle the desktop (works even while the Explorer taskbar is hidden).
+pub fn show_desktop() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_D, false), press(VK_D, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
     }
 }
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
@@ -346,6 +355,19 @@ mod tests {
         }
     }
     #[test]
+    fn win_x_opens_power_user_menu_and_masks_win() {
+        const X: u16 = 0x58;
+        let press = [(LWIN, true), (X, true), (X, false), (LWIN, false)];
+        let v = run(&mut Machine::default(), &ALL, &press);
+        assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::WinX) });
+        assert!(v[2].swallow);
+        assert_eq!(v[3], Verdict { swallow: false, mask: true, key: None });
+        // Win+Shift+X and Win+X with win_key off remain untouched.
+        for (on, keys) in [(On { win: false, ..ALL }, &press[..]), (ALL, &[(LWIN, true), (VK_LSHIFT.0, true), (X, true), (X, false), (LWIN, false)])] {
+            assert!(run(&mut Machine::default(), &on, keys).iter().all(|v| *v == Verdict::default()));
+        }
+    }
+    #[test]
     fn numbered_apps() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (0x33, true), (0x33, true), (0x33, false), (LWIN, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::App(2, false)) });
@@ -380,6 +402,19 @@ mod tests {
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+    }
+    #[test]
+    fn alt_release_after_switcher_ended_does_not_switch_again() {
+        let mut m = Machine::default();
+        let v = run(&mut m, &ALL, &[(ALT, true), (TAB, true)]);
+        assert_eq!(v[1].key, Some(Key::Switch(false)));
+        let on = On { switching: true, ..ALL };
+        assert!(run(&mut m, &on, &[(TAB, false)])[0].swallow);
+        // Shell ended the switcher (e.g. mouse click on a tile) while Alt is still held.
+        let v = run(&mut m, &ALL, &[(0x41, true), (0x41, false), (ALT, false)]);
+        assert_eq!(v[0], Verdict::default(), "keys while Alt is held should not go to the closed switcher");
+        assert_eq!(v[1], Verdict::default());
+        assert_eq!(v[2], Verdict { swallow: false, mask: true, key: None }, "no second SwitchDone, but still mask Alt");
     }
     #[test]
     fn releases_follow_their_presses() {

@@ -310,7 +310,7 @@ impl Page {
             out = ui.out;
         })?;
         self.out = out;
-        self.parts(cx)?;
+        self.parts(cx, w)?;
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
@@ -352,9 +352,10 @@ impl Page {
         Ok(())
     }
 
-    fn parts(&mut self, cx: &Cx) -> Result<()> {
+    fn parts(&mut self, cx: &Cx, w: &What) -> Result<()> {
         let (k, pal, kids) = (cx.scale, &cx.st.pal, self.root.Children()?);
         let area = (self.size.w, self.size.h);
+        let ring_spring = if matches!(w, What::Switcher) { cx.motion.switcher_ring() } else { cx.motion.follow() };
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
@@ -362,7 +363,7 @@ impl Page {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                self.ring.as_ref().unwrap().go(px(r, k), q * k, cx.motion.follow(), Duration::ZERO)?;
+                self.ring.as_ref().unwrap().go(px(r, k), q * k, ring_spring, Duration::ZERO)?;
             }
             None => {
                 if let Some(f) = self.ring.take() {

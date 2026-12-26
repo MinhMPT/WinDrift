@@ -450,6 +450,44 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// Indicator dots/bars under a dock app icon showing open window count (capped at 3 distinct marks).
+fn window_dots(cx: f32, bottom: f32, count: usize, active: bool, alert: bool, c: &Palette) -> Vec<(Rect, Color)> {
+    if count == 0 {
+        return vec![];
+    }
+    let y = bottom - 6.0;
+    let h = 3.4;
+    let main = if alert {
+        c.warn
+    } else if active {
+        c.accent
+    } else {
+        c.faint
+    };
+    if count == 1 {
+        let w = if active { 14.0 } else { 4.5 };
+        return vec![(rect(cx - w / 2.0, y, w, h), main)];
+    }
+    let n = count.min(3);
+    let gap = 3.0;
+    let first_w = if active { 11.0 } else { 4.0 };
+    let rest_w = 4.0;
+    let rest_col = if active {
+        if alert { c.warn.alpha(0.65) } else { c.accent.alpha(0.55) }
+    } else {
+        main
+    };
+    let total = first_w + (n - 1) as f32 * (rest_w + gap);
+    let mut x = cx - total / 2.0;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let (w, col) = if i == 0 { (first_w, main) } else { (rest_w, rest_col) };
+        out.push((rect(x, y, w, h), col));
+        x += w + gap;
+    }
+    out
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
     let icon = st.cfg.bar.icon_size;
@@ -458,7 +496,7 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
         let a = r.center(36.0, 32.0);
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
+        s.alt = Act::Open(What::Menu(Menu::WinX));
         s.pic = Some(START.into());
     });
     let tasks = st.tasks_on(ctx.monitor);
@@ -481,22 +519,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 None => Drawn::Letter(name),
             };
             ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
-                };
-                let col = if alert {
-                    c.warn
-                } else if on {
-                    c.accent
-                } else {
-                    c.faint
-                };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+            for (i, (dr, col)) in window_dots(r.cx(), r.bottom(), t.windows.len(), on, alert, &c).into_iter().enumerate() {
+                let key = if i == 0 { format!("dot:{}", t.id) } else { format!("dot:{}:{i}", t.id) };
+                ui.out.sprites.push(Sprite { key, r: dr, draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
@@ -549,13 +574,20 @@ pub fn shot_place(st: &State) -> Option<Rect> {
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
-        Pill::Idle => {
-            f.gap(18.0);
-            f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
-            f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
-        }
+        Pill::Idle => match st.cfg.bar.pill_mode {
+            smooth_core::config::PillMode::Icon => {
+                f.gap(13.0);
+                f.add(20.0, |ui, r| super::welcome::mark(ui, r.center(20.0, 20.0)));
+                f.gap(13.0);
+            }
+            _ => {
+                f.gap(18.0);
+                f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
+                f.gap(9.0);
+                f.text(&greeting(st), 13.5, 600, c.text);
+                f.gap(20.0);
+            }
+        },
         Pill::Agents => {
             let list = st.busy_agents();
             let Some(a) = list.first() else { return };
@@ -771,5 +803,44 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+
+    #[test]
+    fn icon_pill_is_compact_and_smaller_than_greeting() {
+        use smooth_core::config::{Island, PillMode};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = crate::state::State::new(Default::default(), look);
+        st.user = "Minh".into();
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = crate::ui::Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        st.cfg.bar.pill_mode = PillMode::Greeting;
+        let greet_w = super::size(&st, &sh, ctx, Island::Pill).0;
+        st.cfg.bar.pill_mode = PillMode::Icon;
+        let (icon_w, icon_h) = super::size(&st, &sh, ctx, Island::Pill);
+        assert_eq!((icon_w, icon_h), (46.0, super::PILL_H));
+        assert!(icon_w < greet_w);
+    }
+
+    #[test]
+    fn window_dots_distinguish_multiple_open_windows() {
+        let pal = smooth_core::color::Palette::new(true, smooth_core::color::rgb(0x7aa2f7), 0.62);
+        assert!(super::window_dots(50.0, 40.0, 0, false, false, &pal).is_empty());
+        let one_idle = super::window_dots(50.0, 40.0, 1, false, false, &pal);
+        let one_active = super::window_dots(50.0, 40.0, 1, true, false, &pal);
+        assert_eq!((one_idle.len(), one_active.len()), (1, 1));
+        assert!(one_active[0].0.w > one_idle[0].0.w);
+
+        let two = super::window_dots(50.0, 40.0, 2, false, false, &pal);
+        assert_eq!(two.len(), 2);
+        assert!(two[0].0.right() < two[1].0.x);
+
+        let three = super::window_dots(50.0, 40.0, 3, true, false, &pal);
+        let five = super::window_dots(50.0, 40.0, 5, true, false, &pal);
+        assert_eq!(three.len(), 3);
+        assert_eq!(five, three);
+        assert!(three[0].0.w > three[1].0.w);
+        assert!(three[0].0.right() < three[1].0.x && three[1].0.right() < three[2].0.x);
+        let mid = (three[0].0.x + three[2].0.right()) / 2.0;
+        assert!((mid - 50.0).abs() < 0.01);
     }
 }

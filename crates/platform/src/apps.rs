@@ -26,6 +26,8 @@ pub struct App {
     pub target: String,
     /// The folder of a package or a game.
     pub place: String,
+    /// Immediate Start Menu\Programs subfolder name when grouped (e.g. "WinRAR", "Node.js").
+    pub folder: String,
     pub remove: Remove,
 }
 
@@ -102,7 +104,89 @@ pub fn installed() -> Vec<App> {
             _ => Remove::No,
         };
     }
+    merge_start_menu_folders(&mut v);
     v
+}
+
+/// Group Start Menu\Programs subfolder shortcuts (e.g. WinRAR, Node.js, Git) by their immediate
+/// subfolder name so Windows 11 Start can display them as expandable folder tiles.
+fn merge_start_menu_folders(apps: &mut Vec<App>) {
+    const SKIP: &[&str] = &[
+        "startup",
+        "accessibility",
+        "accessories",
+        "system tools",
+        "administrative tools",
+        "maintenance",
+        "windows accessories",
+        "windows administrative tools",
+        "windows ease of access",
+        "windows system",
+    ];
+    let shared_host = |t: &str| {
+        let l = t.to_lowercase();
+        l.ends_with("\\cmd.exe") || l.ends_with("\\powershell.exe") || l.ends_with("\\msiexec.exe") || l.ends_with("\\explorer.exe") || l.ends_with("\\wt.exe")
+    };
+    let roots = [
+        std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs")),
+        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs")),
+    ];
+    let mut seen_entries: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    for root in roots.into_iter().flatten() {
+        let Ok(dirs) = std::fs::read_dir(&root) else { continue };
+        for entry in dirs.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            if SKIP.iter().any(|s| dir_name.eq_ignore_ascii_case(s)) {
+                continue;
+            }
+            let mut lnks: Vec<(String, PathBuf)> = vec![];
+            collect_lnks(&path, &mut lnks);
+            if lnks.len() < 2 {
+                continue;
+            }
+            let dir_key = dir_name.to_lowercase();
+            for (base, lnk_path) in lnks {
+                let name_key = base.to_lowercase();
+                if !seen_entries.insert((dir_key.clone(), name_key.clone())) {
+                    continue;
+                }
+                let lnk_str = lnk_path.to_string_lossy().into_owned();
+                let target = link_target(&lnk_str).unwrap_or_default();
+                let target_l = target.to_lowercase();
+                let matched = apps.iter_mut().find(|a| {
+                    let match_target = !target_l.is_empty() && !shared_host(&target_l) && a.target.to_lowercase() == target_l;
+                    let match_name = a.name.to_lowercase() == name_key;
+                    match_target || match_name
+                });
+                if let Some(existing) = matched {
+                    if existing.folder.is_empty() {
+                        existing.folder = dir_name.clone();
+                    }
+                } else {
+                    apps.push(App { id: lnk_str, name: base, target, place: String::new(), folder: dir_name.clone(), remove: Remove::No });
+                }
+            }
+        }
+    }
+}
+
+fn collect_lnks(dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_lnks(&p, out);
+        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+            let base = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            if !base.is_empty() {
+                out.push((base, p));
+            }
+        }
+    }
 }
 fn removable(full: String) -> Remove {
     // Windows says no to these, although they come from the Store.

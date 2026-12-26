@@ -425,7 +425,7 @@ impl Overlay {
         }
         self.haul(st, motion, shown.cargo.as_ref(), dirty)?;
         if self.cargo.is_none() {
-            self.pictures(motion);
+            self.pictures(motion, st.cfg.bar.hover_speed);
         }
         self.mask(st);
         Ok(())
@@ -509,13 +509,31 @@ impl Overlay {
         Some(px(r, self.scale).offset(self.m.x as f32, self.m.y as f32))
     }
     /// Live pictures of windows belong to the compositor, not to our glass, so they are placed by hand.
-    fn pictures(&mut self, motion: Motion) {
+    fn pictures(&mut self, motion: Motion, speed: smooth_core::config::HoverSpeed) {
+        use smooth_core::config::HoverSpeed;
         let list = self.wanted_pictures();
         if list.is_empty() {
             self.thumbs.clear();
             self.thumbs_at = None;
+            return;
+        }
+        let previewing = self.pop.as_ref().is_some_and(|p| matches!(p.what, What::Windows(_)));
+        let delay = if previewing {
+            match speed {
+                HoverSpeed::Instant => Duration::ZERO,
+                HoverSpeed::Windows => Duration::from_millis(30),
+                HoverSpeed::Relaxed => motion.popover(),
+            }
+        } else if self.sheet.is_some() {
+            motion.content_out() / 2
         } else {
-            self.thumbs_at = Some(Instant::now() + if self.sheet.is_some() { motion.content_out() / 2 } else { motion.popover() });
+            motion.popover()
+        };
+        if delay.is_zero() {
+            self.thumbs_at = None;
+            self.thumbs.show(&list, 9.0 * self.scale);
+        } else {
+            self.thumbs_at = Some(Instant::now() + delay);
         }
     }
     fn wanted_pictures(&self) -> Vec<(isize, Rect)> {

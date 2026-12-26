@@ -96,10 +96,6 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let pos = (self.screens[n].m.x + x, self.screens[n].m.y + y);
         self.last = pos;
-        if self.switch_cursor.is_some() && pointer_moved(&mut self.switch_cursor, pos) && matches!(self.hover, Some((_, Slot::Sheet, _))) {
-            // Re-evaluate hover if a synthetic move already cached the spot under the still cursor.
-            self.hover = None;
-        }
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
@@ -133,7 +129,7 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && self.shown.panel.is_none() => {
                         let i = *i;
                         let place = *place;
                         self.hide_tip();
@@ -252,15 +248,6 @@ impl App {
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
-        // Pointing chooses in the switcher only after the cursor has moved.
-        if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
-            if self.switch_cursor.is_none() {
-                if let Some(i) = self.st.switch.iter().position(|x| x == w).filter(|i| *i != self.st.selected) {
-                    self.st.selected = i;
-                    self.dirty |= topic::VIEW;
-                }
-            }
-        }
         self.previews(hit, spot.map(|s| (s.act, s.tip)));
     }
 
@@ -269,7 +256,7 @@ impl App {
         self.hide_tip();
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
-        let rest = if calling { 1000 } else { 450 };
+        let (app_delay, switch_delay, tip_delay) = hover_delays(self.st.cfg.bar.hover_speed, calling);
         let windows = match &spot {
             Some((Act::App(id), _)) if matches!(hit, Some((_, Slot::Bar(_), _))) => self.st.tasks.iter().find(|t| t.id == *id).filter(|t| !t.windows.is_empty()).map(|t| t.id.clone()),
             _ => None,
@@ -281,19 +268,25 @@ impl App {
                 // From one app to the next without waiting.
                 (Some(_), Some(What::Windows(_))) => {
                     self.cancel(Tick::Unhover);
-                    self.after(Tick::Tip, 60);
+                    if switch_delay == 0 {
+                        self.show_tip();
+                    } else {
+                        self.after(Tick::Tip, switch_delay);
+                    }
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
             }
             if windows.is_none() && spot.as_ref().is_some_and(|s| s.1.is_some()) {
-                self.after(Tick::Tip, rest);
+                self.after(Tick::Tip, tip_delay);
             }
         } else if self.shown.panel.is_none() && matches!(spot, Some((Act::Open(What::Shot), _))) {
             // Long enough for a pointer that only passes by.
             self.after(Tick::Tip, 140);
-        } else if windows.is_some() && self.shown.panel.is_none() || windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
-            self.after(Tick::Tip, rest);
+        } else if windows.is_some() && self.shown.panel.is_none() {
+            self.after(Tick::Tip, app_delay);
+        } else if windows.is_none() && spot.is_some_and(|s| s.1.is_some()) {
+            self.after(Tick::Tip, tip_delay);
         }
     }
     fn hide_tip(&mut self) {
@@ -713,6 +706,10 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
+                if !self.st.draft(f).is_empty() {
+                    self.st.start_category = None;
+                    self.st.start_folder = None;
+                }
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
@@ -736,6 +733,16 @@ impl App {
         let searching = self.panel() == Some(&What::Start) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
+            VK_ESCAPE if self.panel() == Some(&What::Start) && self.st.start_folder.is_some() => {
+                self.st.start_folder = None;
+                self.dirty |= topic::VIEW;
+                return;
+            }
+            VK_ESCAPE if self.panel() == Some(&What::Start) && self.st.start_category.is_some() => {
+                self.st.start_category = None;
+                self.dirty |= topic::VIEW;
+                return;
+            }
             VK_ESCAPE => {
                 match self.st.field {
                     Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
@@ -975,6 +982,28 @@ impl App {
                 }
             }
             Key::Search => toggle(self, What::Start),
+            Key::WinX => {
+                if self.shown.menu.as_ref().is_some_and(|p| matches!(p.what, What::Menu(Menu::WinX | Menu::Power))) {
+                    self.close_menu();
+                } else {
+                    let mon = self.here();
+                    let (x, y) = self.screens.iter().find(|s| s.m.id == mon).map_or((crate::layout::MARGIN, 0.0), |s| {
+                        let bottom = self.st.cfg.bar.edge == smooth_core::config::Edge::Bottom;
+                        let edge_y = if bottom { s.ctx.h - crate::layout::STRIP + 1.0 } else { 0.0 };
+                        let start_x = s
+                            .surface(Slot::Bar(Island::Apps))
+                            .and_then(|bar| {
+                                bar.page.out.spots.iter().find(|sp| matches!(sp.act, Act::Toggle(What::Start))).map(|sp| sp.r.x + bar.rect.x)
+                            })
+                            .unwrap_or(crate::layout::MARGIN);
+                        (start_x, edge_y)
+                    });
+                    if self.shown.panel.is_some() {
+                        self.close(false);
+                    }
+                    self.open_menu(What::Menu(Menu::WinX), mon, x, y);
+                }
+            }
             Key::Clips => toggle(self, What::Clips),
             Key::Quick => toggle(self, What::Quick(Quick::Main)),
             Key::Tray => {
@@ -984,8 +1013,17 @@ impl App {
             }
             Key::App(n, new) => {
                 // Counted along the bar of the main screen, whatever the others show.
-                let at = At { monitor: self.st.main, ..self.keyboard() };
+                let mut at = At { monitor: self.st.main, ..self.keyboard() };
                 if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
+                    if let Some(r) = self
+                        .screens
+                        .iter()
+                        .find(|s| s.m.id == at.monitor)
+                        .and_then(|s| s.surface(Slot::Bar(Island::Apps)))
+                        .and_then(|bar| bar.page.out.spots.iter().find(|sp| matches!(&sp.act, Act::App(k) if k == &id)).map(|sp| sp.r.offset(bar.rect.x, bar.rect.y)))
+                    {
+                        at.from = r;
+                    }
                     self.act(if new { Act::NewWindow(id) } else { Act::App(id) }, at);
                 }
             }
@@ -1030,11 +1068,15 @@ impl App {
             self.open(What::Switcher, Some(self.here()), None);
         }
     }
-    pub fn end_switch(&mut self) {
+    pub fn clear_switch(&mut self) {
         self.cancel(Tick::Switcher);
         keys::SWITCHING.store(false, Relaxed);
         self.st.switch.clear();
         self.switch_all.clear();
+        self.st.drafts.remove(&Field::Filter);
+    }
+    pub fn end_switch(&mut self) {
+        self.clear_switch();
         if self.panel() == Some(&What::Switcher) {
             self.close(false);
         }
@@ -1078,13 +1120,23 @@ impl App {
     fn go_switcher(&mut self, dy: f32) {
         let Some((n, slot)) = self.front() else { return };
         let Some(s) = self.screens[n].surface(slot) else { return };
-        let Some(here) = s.page.out.spots.get(self.st.selected).map(|s| s.r) else { return };
-        let best = s.page.out.spots.iter().enumerate().filter(|(_, s)| (s.r.y - here.y) * dy > 1.0).min_by(|a, b| {
+        let tiles: Vec<(usize, Rect)> = s
+            .page
+            .out
+            .spots
+            .iter()
+            .filter_map(|sp| match sp.act {
+                Act::Window(h) => self.st.switch.iter().position(|x| *x == h).map(|i| (i, sp.r)),
+                _ => None,
+            })
+            .collect();
+        let Some((_, here)) = tiles.iter().find(|(i, _)| *i == self.st.selected).copied() else { return };
+        let best = tiles.iter().filter(|(_, r)| (r.y - here.y) * dy > 1.0).min_by(|a, b| {
             let d = |r: &Rect| (r.y - here.y).abs() * 10.0 + (r.cx() - here.cx()).abs();
-            d(&a.1.r).total_cmp(&d(&b.1.r))
+            d(&a.1).total_cmp(&d(&b.1))
         });
         if let Some((i, _)) = best {
-            self.st.selected = i;
+            self.st.selected = *i;
             self.dirty |= topic::VIEW;
         }
     }
@@ -1179,14 +1231,13 @@ fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<P
     spots.find_map(|(p, a)| matches!(a, Act::Tray(_)).then_some(p))
 }
 
-fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
-    match *origin {
-        Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
-        Some(_) => {
-            *origin = None;
-            true
-        }
-        None => true,
+/// Returns `(first_app_hover_ms, switch_app_ms, tooltip_ms)`.
+pub(crate) fn hover_delays(speed: smooth_core::config::HoverSpeed, calling: bool) -> (u64, u64, u64) {
+    use smooth_core::config::HoverSpeed;
+    match speed {
+        HoverSpeed::Windows => (if calling { 300 } else { 150 }, 0, if calling { 600 } else { 300 }),
+        HoverSpeed::Instant => (if calling { 120 } else { 40 }, 0, if calling { 300 } else { 150 }),
+        HoverSpeed::Relaxed => (if calling { 1000 } else { 450 }, 60, if calling { 1000 } else { 450 }),
     }
 }
 
@@ -1203,13 +1254,12 @@ mod tests {
     }
 
     #[test]
-    fn switcher_ignores_still_cursor_until_it_moves() {
-        let mut origin = Some((500, 300));
-        assert!(!pointer_moved(&mut origin, (500, 300)));
-        assert!(!pointer_moved(&mut origin, (504, 297)));
-        assert_eq!(origin, Some((500, 300)));
-        assert!(pointer_moved(&mut origin, (505, 300)));
-        assert_eq!(origin, None);
-        assert!(pointer_moved(&mut origin, (500, 300)));
+    fn hover_preview_delays_match_windows_speed_modes() {
+        use smooth_core::config::HoverSpeed;
+        assert_eq!(hover_delays(HoverSpeed::Windows, false), (150, 0, 300));
+        assert_eq!(hover_delays(HoverSpeed::Windows, true), (300, 0, 600));
+        assert_eq!(hover_delays(HoverSpeed::Instant, false), (40, 0, 150));
+        assert_eq!(hover_delays(HoverSpeed::Relaxed, false), (450, 60, 450));
+        assert_eq!(hover_delays(HoverSpeed::Relaxed, true), (1000, 60, 1000));
     }
 }

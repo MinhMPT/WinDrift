@@ -364,6 +364,132 @@ pub struct Found {
     pub t3: Option<usize>,
     /// Accounts in each source of one's own.
     pub own: Vec<usize>,
+    /// Detected Antigravity installations on this machine.
+    pub antigravity: AntigravityInstalled,
+    /// Number of quota plans read from Antigravity.
+    pub antigravity_plans: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AntigravityInstalled {
+    pub app: bool,
+    pub cli: bool,
+    pub ide: bool,
+    pub vscode: bool,
+    pub cli_exe: Option<PathBuf>,
+}
+
+/// Detect which Antigravity surfaces are installed on this machine (no tokens read).
+pub fn detect_antigravity(custom: &str) -> AntigravityInstalled {
+    let env_path = |var: &str, sub: &str| std::env::var_os(var).map(|v| PathBuf::from(v).join(sub));
+    let custom = custom.trim().trim_matches('"');
+    let custom_exe = (!custom.is_empty()).then(|| PathBuf::from(custom)).filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")));
+    let local_agy = env_path("LOCALAPPDATA", r"agy\bin\agy.exe").filter(|p| p.is_file());
+    let path_agy = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("agy.exe")).find(|f| f.is_file()));
+    let cli_exe = custom_exe.or(local_agy).or(path_agy);
+    let cli = cli_exe.is_some();
+
+    let app = [
+        env_path("LOCALAPPDATA", "antigravity"),
+        env_path("APPDATA", "antigravity"),
+        env_path("USERPROFILE", r".gemini\antigravity"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|p| p.is_dir());
+
+    let ide = [
+        env_path("LOCALAPPDATA", r"Programs\Antigravity"),
+        env_path("ProgramFiles", "Antigravity"),
+        env_path("APPDATA", "Antigravity IDE"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|p| p.is_dir());
+
+    let vscode = [
+        env_path("USERPROFILE", r".vscode\extensions"),
+        env_path("USERPROFILE", r".vscode-insiders\extensions"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|dir| {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| {
+            e.file_name().to_string_lossy().to_lowercase().starts_with("google.google-antigravity-")
+        })
+    });
+
+    AntigravityInstalled { app, cli, ide, vscode, cli_exe }
+}
+
+/// Read Antigravity quota via a user-supplied JSON file or the official `agy usage --json` command.
+fn antigravity(cfg: &smooth_core::config::Ai, detected: &AntigravityInstalled) -> Vec<Plan> {
+    if !cfg.antigravity_enabled() {
+        return vec![];
+    }
+    let custom = cfg.antigravity_path.trim().trim_matches('"');
+    if !custom.is_empty() {
+        let p = PathBuf::from(custom);
+        if p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+            let Ok(text) = std::fs::read_to_string(&p) else { return vec![] };
+            let seen = age(&p).unwrap_or_else(os::util::now);
+            let parsed = usage::antigravity(&text, seen, cfg.antigravity_display);
+            return if parsed.is_empty() { usage::own(&text, custom, seen) } else { parsed };
+        }
+    }
+    let Some(exe) = detected.cli_exe.as_ref() else { return vec![] };
+    let (json, seen) = run_agy_usage(exe);
+    if json.is_empty() {
+        return vec![];
+    }
+    usage::antigravity(&json, seen, cfg.antigravity_display)
+}
+
+/// Cache `agy usage --json` output for 120 seconds so periodic ticks stay light.
+fn run_agy_usage(exe: &std::path::Path) -> (String, i64) {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    static CACHE: Mutex<Option<(Instant, PathBuf, String, i64)>> = Mutex::new(None);
+    {
+        let c = CACHE.lock().unwrap();
+        if let Some((at, path, text, seen)) = &*c {
+            if path == exe && at.elapsed().as_secs() < 120 {
+                return (text.clone(), *seen);
+            }
+        }
+    }
+    let mut cmd = Command::new(exe);
+    cmd.args(["usage", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0);
+    let Ok(mut child) = cmd.spawn() else { return (String::new(), 0) };
+    let mut stdout = child.stdout.take();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut ok = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                ok = status.success();
+                break;
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break;
+            }
+        }
+    }
+    let mut buf = String::new();
+    if ok {
+        if let Some(mut s) = stdout.take() {
+            let _ = s.read_to_string(&mut buf);
+        }
+    }
+    let seen = os::util::now();
+    *CACHE.lock().unwrap() = Some((Instant::now(), exe.to_path_buf(), buf.clone(), seen));
+    (buf, seen)
 }
 
 /// Where T3 Code keeps the state of its providers, one file for each.
@@ -394,10 +520,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
         // It reads all accounts together, so one that stayed behind was removed there.
         let newest = t3.iter().map(|p| p.seen).max().unwrap_or(0);
         t3.retain(|p| p.seen > newest - 86400);
-        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![] };
+        let mut found = Found { t3: files.map(|_| t3.len()), own: vec![], antigravity: detect_antigravity(&cfg.antigravity_path), antigravity_plans: 0 };
         if cfg.t3 {
             all.extend(t3);
         }
+        let agy = antigravity(&cfg, &found.antigravity);
+        found.antigravity_plans = agy.len();
+        all.extend(agy);
         for s in &cfg.sources {
             let own = match s.starts_with("https://") {
                 true => usage::own(&fetched(s), s, os::util::now()),
@@ -407,12 +536,13 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             all.extend(own);
         }
         all = usage::merge(all);
-        // Claude and Codex first, accounts of one service together.
+        // Claude, Codex and Antigravity first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
             "claude" => 0,
             "codex" => 1,
-            _ => 2 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
+            id if id.starts_with("antigravity") => 2,
+            _ => 3 + maker.iter().position(|m| *m == p.maker).unwrap_or(0),
         });
         link.send(Msg::Limits(all, found));
     });
@@ -479,4 +609,30 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn antigravity_surface_detection_and_json_override() {
+        let info = detect_antigravity("");
+        assert_eq!(info.cli, info.cli_exe.is_some());
+        let dir = std::env::temp_dir().join(format!("smooth-agy-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("quota.json");
+        std::fs::write(
+            &file,
+            r#"{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-26T10:00:00Z"}]}]}"#,
+        )
+        .unwrap();
+        let mut cfg = smooth_core::config::Ai::default();
+        cfg.antigravity_path = file.to_string_lossy().into_owned();
+        let plans = antigravity(&cfg, &AntigravityInstalled::default());
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].id, "antigravity-gemini");
+        assert!((plans[0].windows[0].used - 25.0).abs() < 0.01);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

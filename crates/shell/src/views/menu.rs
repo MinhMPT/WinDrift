@@ -13,11 +13,17 @@ struct Item {
     label: String,
     act: Act,
     bad: bool,
+    submenu: bool,
 }
 const ROW: f32 = 34.0;
+const COMPACT_ROW: f32 = 28.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+
+fn row_height(count: usize) -> f32 {
+    if count > 10 { COMPACT_ROW } else { ROW }
+}
 
 /// Names what the uninstaller belongs to, which may be more than the app that was clicked.
 pub fn question(st: &State, id: &str) -> String {
@@ -28,8 +34,9 @@ pub fn question(st: &State, id: &str) -> String {
     tr("Uninstall {}?").replace("{}", &name)
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
-    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
-    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true });
+    let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, submenu: false });
+    let sub = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false, submenu: true });
+    let bad = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: true, submenu: false });
     match m {
         Menu::App(id) => {
             let t = st.tasks.iter().find(|t| t.id == *id);
@@ -76,9 +83,21 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::StartView => {
+            use smooth_core::config::StartAppsView;
+            let cur = st.cfg.search.apps_view;
+            let row = |v: StartAppsView, icon: char, label: &'static str| {
+                i(if cur == v { g::CHECK } else { icon }, label, Act::Set(std::rc::Rc::new(move |c| c.search.apps_view = v)))
+            };
+            vec![
+                row(StartAppsView::Category, g::APPS, tr("Category")),
+                row(StartAppsView::Grid, g::WINDOW, tr("Grid")),
+                row(StartAppsView::List, g::TODO, tr("List")),
+            ]
+        }
         Menu::Uninstall(id) => {
             // The question comes first, right under the pointer, so a second click hits nothing.
-            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
+            let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false, submenu: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
@@ -99,6 +118,30 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
             v
+        }
+        Menu::WinX => {
+            let term = smooth_platform::util::terminal_exe().to_string();
+            vec![
+                i(g::APPS, tr("Installed apps"), Act::Url("ms-settings:appsfeatures".into())),
+                i(g::BOLT, tr("Power Options"), Act::Url("ms-settings:powersleep".into())),
+                i(g::INFO, tr("Event Viewer"), Act::LaunchCommand("eventvwr.msc".into(), String::new(), false)),
+                i(g::SCREEN, tr("System"), Act::Url("ms-settings:about".into())),
+                i(g::CPU, tr("Device Manager"), Act::LaunchCommand("devmgmt.msc".into(), String::new(), false)),
+                i(g::NETWORK, tr("Network Connections"), Act::Url("ms-settings:network".into())),
+                i(g::DISK, tr("Disk Management"), Act::LaunchCommand("diskmgmt.msc".into(), String::new(), false)),
+                i(g::SETTINGS, tr("Computer Management"), Act::LaunchCommand("compmgmt.msc".into(), String::new(), false)),
+                i(g::CODE, tr("Terminal"), Act::LaunchCommand(term.clone(), String::new(), false)),
+                i(g::SHIELD, tr("Terminal (Admin)"), Act::LaunchCommand(term, String::new(), true)),
+                None,
+                i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
+                i(g::SETTINGS, tr("Settings"), Act::Url("ms-settings:".into())),
+                i(g::FOLDER, tr("File Explorer"), Act::Url("explorer.exe".into())),
+                i(g::SEARCH, tr("Search"), Act::Open(What::Start)),
+                i(g::PLAY, tr("Run"), Act::RunDialog),
+                None,
+                sub(g::POWER, tr("Shut down or sign out"), Act::Open(What::Menu(Menu::Power))),
+                i(g::HOME, tr("Desktop"), Act::ShowDesktop),
+            ]
         }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
@@ -148,30 +191,72 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, m: &Menu) -> (f32, f32) {
     let v = items(st, ctx.monitor, m);
+    let row = row_height(v.len());
+    let has_sub = v.iter().flatten().any(|i| i.submenu);
     let w = v.iter().flatten().map(|i| sh.measure(&i.label, 13.0, if i.glyph == QUESTION { 600 } else { 400 }, None).0 - if i.glyph == QUESTION { 28.0 } else { 0.0 });
     let w = w.fold(120.0, f32::max).min(320.0);
-    (w.ceil() + 68.0, v.iter().map(|i| if i.is_some() { ROW } else { GAP }).sum::<f32>() + 14.0)
+    (w.ceil() + 68.0 + if has_sub { 18.0 } else { 0.0 }, v.iter().map(|i| if i.is_some() { row } else { GAP }).sum::<f32>() + 14.0)
 }
 
 pub fn draw(ui: &mut Ui, m: &Menu) {
     let c = ui.c;
+    let v = items(ui.st, ui.ctx.monitor, m);
+    let row = row_height(v.len());
     let mut a = ui.p.area().inset(7.0, 7.0);
-    for i in items(ui.st, ui.ctx.monitor, m) {
+    for i in v {
         let Some(i) = i else {
             let r = a.cut_top(GAP);
             ui.p.fill(rect(r.x + 8.0, r.cy() - 0.5, r.w - 16.0, 1.0), 0.0, c.line);
             continue;
         };
-        let r = a.cut_top(ROW);
+        let r = a.cut_top(row);
         if i.glyph == QUESTION {
             ui.text(&i.label, r.inset(11.0, 0.0), 13.0, 600, c.text);
             continue;
         }
         ui.spot(r, &i.label, 11.0, i.act);
         let mut q = r.inset(11.0, 0.0);
+        if i.submenu {
+            ui.p.icon(g::RIGHT, q.cut_right(14.0), 11.0, c.dim);
+            q.cut_right(6.0);
+        }
         let col = if i.bad { c.bad } else { c.text };
         ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn winx_menu_has_all_17_windows_11_items_in_three_groups() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let st = State::new(Default::default(), look);
+        let list = items(&st, 0, &Menu::WinX);
+        assert_eq!(list.iter().filter(|x| x.is_some()).count(), 17);
+        assert_eq!(list.iter().filter(|x| x.is_none()).count(), 2);
+        let groups: Vec<_> = list.split(|x| x.is_none()).map(|g| g.len()).collect();
+        assert_eq!(groups, [10, 5, 2]);
+        assert!(list.iter().flatten().any(|x| x.submenu && matches!(x.act, Act::Open(What::Menu(Menu::Power)))));
+        assert!(list.iter().flatten().any(|x| matches!(x.act, Act::RunDialog)));
+        assert!(list.iter().flatten().any(|x| matches!(x.act, Act::ShowDesktop)));
+        let sh = smooth_compose::Gfx::fonts().unwrap();
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1366.0, h: 768.0 };
+        let (_, h) = size(&st, &sh, ctx, &Menu::WinX);
+        assert!(h < 600.0, "Win+X menu must fit comfortably on 768px displays: {h}");
+    }
+
+    #[test]
+    fn start_view_menu_has_three_selectable_modes() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let st = State::new(Default::default(), look);
+        let list = items(&st, 0, &Menu::StartView);
+        assert_eq!(list.len(), 3);
+        for item in list.into_iter().flatten() {
+            assert_ne!(item.glyph, QUESTION, "StartView items must be clickable, not headers");
+            assert!(matches!(item.act, Act::Set(_)));
+        }
     }
 }

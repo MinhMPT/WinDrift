@@ -55,13 +55,16 @@ pub fn draw(ui: &mut Ui) {
         if on {
             ui.out.ring = Some((r, 16.0));
         }
+        // Main tile spot goes first so the close button registered after it wins hit-testing (Page::hit uses rposition).
         let s = ui.spot(r, &win.title, 16.0, Act::Window(*hwnd));
         s.role = Role::Radio(on);
-        s.glow = None;
         let mut t = rect(r.x + 10.0, r.y + 5.0, r.w - 14.0, 22.0);
         ui.picture(&IconRef::App(id.clone()), t.cut_left(18.0).center(17.0, 17.0));
         t.cut_left(7.0);
+        let close_r = t.cut_right(22.0).center(20.0, 20.0);
+        ui.icon_button(close_r, g::CLOSE, &format!("{} {}", tr("Close"), win.title), Act::CloseWindow(*hwnd));
         if i < 9 {
+            t.cut_right(2.0);
             ui.center(&(i + 1).to_string(), t.cut_right(18.0), 11.0, 600, c.faint);
         }
         ui.text(&win.title, t, 12.0, if on { 600 } else { 400 }, if on { c.text } else { c.dim });
@@ -96,5 +99,48 @@ mod tests {
         let cols = |n| grid(n, ctx).0;
         assert_eq!((cols(1), cols(2), cols(3), cols(4)), (1, 2, 3, 2));
         assert_eq!((cols(5), cols(6), cols(7), cols(8), cols(9)), (3, 3, 4, 4, 3));
+    }
+
+    #[test]
+    fn each_tile_has_a_close_button_on_top_without_overlapping_thumbnail() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let mut st = State::new(Default::default(), look);
+        for h in [10isize, 20isize] {
+            st.wins.push(smooth_platform::wins::Win { hwnd: h, title: format!("Win {h}"), aumid: "a".into(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
+            st.owner.insert(h, "a".into());
+            st.switch.push(h);
+        }
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let s = size(&st, ctx);
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED);
+        }
+        let _queue = unsafe {
+            windows::Win32::System::WinRT::CreateDispatcherQueueController(windows::Win32::System::WinRT::DispatcherQueueOptions {
+                dwSize: std::mem::size_of::<windows::Win32::System::WinRT::DispatcherQueueOptions>() as u32,
+                threadType: windows::Win32::System::WinRT::DQTYPE_THREAD_CURRENT,
+                apartmentType: windows::Win32::System::WinRT::DQTAT_COM_STA,
+            })
+            .unwrap()
+        };
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        let layer = gfx.layer().unwrap();
+        let mut out = Out::default();
+        layer.paint(s.0, s.1, 1.0, |p| {
+            let mut ui = Ui::new(p, &st, ctx);
+            draw(&mut ui);
+            out = ui.out;
+        }).unwrap();
+        for h in [10isize, 20isize] {
+            let win_idx = out.spots.iter().position(|sp| matches!(sp.act, Act::Window(x) if x == h)).unwrap();
+            let close_idx = out.spots.iter().position(|sp| matches!(sp.act, Act::CloseWindow(x) if x == h)).unwrap();
+            assert!(close_idx > win_idx, "close button must sit on top of tile for rposition hit-testing");
+            let tile_r = out.spots[win_idx].r;
+            let close_r = out.spots[close_idx].r;
+            assert_eq!(out.spots[win_idx].glow, Some(16.0), "tiles highlight subtly on hover without moving selection");
+            assert!(close_r.x >= tile_r.x && close_r.right() <= tile_r.right() && close_r.y >= tile_r.y);
+            let shot = out.thumbs.iter().find(|t| t.0 == h).unwrap().1;
+            assert!(close_r.bottom() <= shot.y, "close button must stay in header above thumbnail");
+        }
     }
 }

@@ -72,6 +72,13 @@ fn click_through(ex: WINDOW_EX_STYLE) -> bool {
 fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
     click_through(ex) || ex.contains(WS_EX_NOACTIVATE)
 }
+/// Whether a visible top-level window's extended style and ownership make it eligible for the taskbar and Alt+Tab.
+/// Click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) is NOT rejected here (desktop overlay apps/games like TaskBarHero
+/// use it while still expecting a taskbar/Alt+Tab entry), though `overlay_style()` still excludes it from full-screen detection.
+fn taskbar_style_eligible(ex: WINDOW_EX_STYLE, has_owner: bool) -> bool {
+    let forced = ex.contains(WS_EX_APPWINDOW);
+    forced || !(ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || has_owner)
+}
 
 /// Would the taskbar show it?
 fn on_taskbar(h: HWND) -> bool {
@@ -80,11 +87,8 @@ fn on_taskbar(h: HWND) -> bool {
             return false;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
-        if click_through(ex) {
-            return false;
-        }
-        let forced = ex.contains(WS_EX_APPWINDOW);
-        if !forced && (ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) || GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid())) {
+        let has_owner = GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid());
+        if !taskbar_style_eligible(ex, has_owner) {
             return false;
         }
         // Apps may ask the taskbar to leave a window out.
@@ -589,5 +593,12 @@ mod tests {
         assert!(overlay_style(WS_EX_NOACTIVATE));
         assert!(!overlay_style(WS_EX_TOOLWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+        // Desktop overlay games like TaskBarHero stay eligible for the taskbar & Alt+Tab.
+        assert!(taskbar_style_eligible(WS_EX_TRANSPARENT | WS_EX_LAYERED, false));
+        // Smooth's own windows stay excluded.
+        assert!(!taskbar_style_eligible(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED, false));
+        assert!(!taskbar_style_eligible(WS_EX_TOOLWINDOW, false));
+        assert!(!taskbar_style_eligible(WINDOW_EX_STYLE(0), true));
+        assert!(taskbar_style_eligible(WS_EX_APPWINDOW | WS_EX_TOOLWINDOW, true));
     }
 }

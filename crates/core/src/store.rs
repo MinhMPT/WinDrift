@@ -96,6 +96,49 @@ pub struct ScreenTime {
     pub days: BTreeMap<String, BTreeMap<String, i64>>,
 }
 
+/// Usage statistics for a single app used to rank Start Menu categories and apps by frecency.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppStat {
+    /// Exponentially decayed launch/activation score (7-day half-life).
+    pub score: f64,
+    /// Last opened/activated UTC timestamp (seconds).
+    pub last: i64,
+    /// Total recorded launches/activations.
+    pub launches: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppUsage {
+    pub apps: BTreeMap<String, AppStat>,
+}
+
+const HALF_LIFE: f64 = 7.0 * 86400.0;
+
+impl AppUsage {
+    pub fn record(&mut self, id: &str, now: i64, weight: f64) {
+        if id.is_empty() || weight <= 0.0 {
+            return;
+        }
+        let s = self.apps.entry(id.to_string()).or_default();
+        if s.last > 0 && now > s.last {
+            s.score *= 0.5_f64.powf((now - s.last) as f64 / HALF_LIFE);
+        }
+        s.score += weight;
+        s.last = now.max(s.last);
+        s.launches += 1;
+    }
+
+    pub fn frecency(&self, id: &str, now: i64) -> f64 {
+        let Some(s) = self.apps.get(id) else { return 0.0 };
+        let dt = (now - s.last).max(0) as f64;
+        let decayed = s.score * 0.5_f64.powf(dt / HALF_LIFE);
+        let recency = 1.5 / (1.0 + dt / 3600.0);
+        decayed + recency
+    }
+}
+
 impl ScreenTime {
     pub fn add(&mut self, day: Date, app: &str, secs: i64) {
         *self.days.entry(day.key()).or_default().entry(app.to_string()).or_default() += secs;
@@ -156,5 +199,25 @@ mod tests {
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+    }
+
+    #[test]
+    fn app_usage_frecency_balances_frequency_and_recency() {
+        let mut u = AppUsage::default();
+        let t0 = 1_700_000_000i64;
+        assert_eq!(u.frecency("none", t0), 0.0);
+        for _ in 0..5 {
+            u.record("frequent", t0, 1.0);
+        }
+        // Recent single launch 2 hours later beats an older single launch, while heavy frequent use still competes.
+        u.record("recent", t0 + 7200, 1.0);
+        u.record("older", t0, 1.0);
+        assert!(u.frecency("recent", t0 + 7200) > u.frecency("older", t0 + 7200));
+        assert!(u.frecency("frequent", t0 + 7200) > u.frecency("recent", t0 + 7200));
+        // After 14 days without use, score decays strongly.
+        assert!(u.frecency("frequent", t0 + 14 * 86400) < u.frecency("frequent", t0) * 0.35);
+        let json = serde_json::to_string(&u).unwrap();
+        let back: AppUsage = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, u);
     }
 }

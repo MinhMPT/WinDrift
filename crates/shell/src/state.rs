@@ -61,10 +61,14 @@ pub enum Quick {
 pub enum Menu {
     App(String),
     StartApp(String),
+    /// Dropdown to switch Windows 11 Start All apps view (`Category` / `Grid` / `List`).
+    StartView,
     /// Asks first: many uninstallers do not.
     Uninstall(String),
     File(String),
     Bar,
+    /// Windows + X power-user menu on Start button right-click.
+    WinX,
     Power,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
@@ -92,9 +96,9 @@ impl Page {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
+    Notes,
     Stash,
     Todo,
-    Notes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -109,6 +113,8 @@ pub enum Field {
     Calendar,
     /// A file or address with limits.
     Limits,
+    /// Custom path to `agy.exe` or an Antigravity quota JSON file.
+    AntigravityPath,
     Name,
     Font,
     Filter,
@@ -153,6 +159,9 @@ pub enum Act {
     Pin(String),
     Unpin(String),
     StartPin(String, bool),
+    StartPinsExpand,
+    StartCategory(Option<smooth_core::start::Category>),
+    StartFolder(Option<smooth_core::start::Category>, Option<String>),
     Uninstall(String),
     HideApp(String),
     ChooseIcon(String),
@@ -193,6 +202,9 @@ pub enum Act {
     Slide(Slide),
     Result(usize),
     Session(Session),
+    RunDialog,
+    ShowDesktop,
+    LaunchCommand(String, String, bool),
     Wifi(bool),
     Bluetooth(bool),
     Connect(String, bool),
@@ -392,6 +404,7 @@ pub struct State {
     pub todos: Vec<Todo>,
     pub stash: Stash,
     pub screen: ScreenTime,
+    pub usage: smooth_core::store::AppUsage,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -405,6 +418,9 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    pub start_pins_expanded: bool,
+    pub start_category: Option<smooth_core::start::Category>,
+    pub start_folder: Option<String>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -477,6 +493,7 @@ impl State {
             todos: vec![],
             stash: Default::default(),
             screen: Default::default(),
+            usage: Default::default(),
             accounts: vec![],
             found: Default::default(),
             github: vec![],
@@ -485,9 +502,12 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
-            tab: Tab::Stash,
+            tab: Tab::default(),
             day: Date::of(now),
             month: false,
+            start_pins_expanded: false,
+            start_category: None,
+            start_folder: None,
             drafts: Default::default(),
             field: None,
             results: vec![],
@@ -579,6 +599,7 @@ impl State {
         }
     }
     pub fn pill(&self) -> Pill {
+        use smooth_core::config::PillMode;
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
@@ -593,13 +614,15 @@ impl State {
             Pill::Code
         } else if self.timer.is_some() {
             Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.cfg.bar.pill_mode != PillMode::Dynamic {
+            Pill::Idle
+        } else if self.cfg.bar.pill_media && self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some(i) = self.next_event() {
             Pill::Next(i)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if self.cfg.bar.pill_media && self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
@@ -681,5 +704,38 @@ mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+
+    #[test]
+    fn pill_modes_and_media_toggle() {
+        use smooth_core::config::PillMode;
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None });
+        st.track = Some(os::media::Track {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            app: "Spotify".into(),
+            playing: true,
+            duration: 100.0,
+            position: 10.0,
+            at: Instant::now(),
+            cover: None,
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            sources: 1,
+        });
+        // Default: pill_media is false so playing track stays off the dock.
+        assert_eq!(st.pill(), Pill::Idle);
+        st.cfg.bar.pill_media = true;
+        assert_eq!(st.pill(), Pill::Media);
+        // Greeting / Icon modes keep resting pill Idle even with media enabled.
+        for mode in [PillMode::Greeting, PillMode::Icon] {
+            st.cfg.bar.pill_mode = mode;
+            assert_eq!(st.pill(), Pill::Idle);
+            // Transient volume still appears temporarily.
+            st.volume_until = Some(Instant::now() + Duration::from_secs(2));
+            assert_eq!(st.pill(), Pill::Volume);
+            st.volume_until = None;
+        }
     }
 }

@@ -55,7 +55,7 @@ impl App {
             }
             Act::Close => self.close(true),
 
-            Act::App(id) => self.app(&id, at.monitor),
+            Act::App(id) => self.app(&id, at.monitor, at.from),
             Act::Windows(id) => self.open(What::Windows(id), Some(at.monitor), Some(at.from)),
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
@@ -79,6 +79,22 @@ impl App {
                     v.push(id);
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
+            }
+            Act::StartPinsExpand => {
+                self.st.start_pins_expanded ^= true;
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartCategory(cat) => {
+                self.st.start_category = cat;
+                self.st.start_folder = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartFolder(cat, folder) => {
+                if cat.is_some() {
+                    self.st.start_category = cat;
+                }
+                self.st.start_folder = folder;
+                self.dirty |= topic::VIEW;
             }
             Act::Uninstall(id) => {
                 self.expect();
@@ -118,12 +134,26 @@ impl App {
                 }
             }
             Act::Window(h) => {
+                if let Some(id) = self.st.owner.get(&h).cloned() {
+                    self.record_app_use(&id, 0.7);
+                }
+                self.clear_switch();
                 self.close(false);
                 wins::activate(h);
             }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.after(Tick::Windows, 200);
+                if self.panel() == Some(&What::Switcher) {
+                    self.st.switch.retain(|x| *x != h);
+                    self.switch_all.retain(|x| *x != h);
+                    if self.st.switch.is_empty() && self.st.draft(Field::Filter).is_empty() {
+                        self.end_switch();
+                    } else {
+                        self.st.selected = self.st.selected.min(self.st.switch.len().saturating_sub(1));
+                        self.dirty |= topic::VIEW;
+                    }
+                }
             }
 
             Act::Media(c) => {
@@ -255,6 +285,25 @@ impl App {
                     Session::Restart => util::session::restart(),
                     Session::ShutDown => util::session::shut_down(),
                 }
+            }
+            Act::RunDialog => {
+                self.expect();
+                self.close(false);
+                util::thread("run-dialog", util::open_run_dialog);
+            }
+            Act::ShowDesktop => {
+                self.close(false);
+                util::thread("desktop", || {
+                    std::thread::sleep(Duration::from_millis(60));
+                    smooth_platform::keys::show_desktop();
+                });
+            }
+            Act::LaunchCommand(program, args, admin) => {
+                self.expect();
+                self.close(false);
+                util::thread("command", move || {
+                    util::run(&program, &args, admin);
+                });
             }
 
             Act::Wifi(on) => {
@@ -407,27 +456,31 @@ impl App {
     fn windows_of(&self, id: &str, monitor: isize) -> Vec<isize> {
         self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()
     }
-    /// A click on an app: start it, bring it forward, put it away, or go to its next window.
-    fn app(&mut self, id: &str, monitor: isize) {
+    /// A click on an app: start it, bring it forward, put it away, or show previews when several windows are open.
+    fn app(&mut self, id: &str, monitor: isize, from: Rect) {
         let w = self.windows_of(id, monitor);
-        let front = w.iter().position(|h| *h == self.st.active);
-        let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
+        if w.len() > 1 {
+            let target = What::Windows(id.to_string());
+            if self.is_open(&target, monitor) && !self.soft {
+                self.close(true);
+            } else {
+                self.open(target, Some(monitor), Some(from));
+            }
+            return;
+        }
+        let front = w.iter().position(|h| *h == self.st.active);
+        let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
         match front.filter(|_| !away) {
-            Some(i) if w.len() == 1 => {
+            Some(i) => {
                 self.close(false);
                 self.poke(id, Poke::Dip);
                 wins::minimize(w[i]);
             }
-            Some(_) => {
-                self.close(false);
-                self.poke(id, Poke::Hop(STEP));
-                // The one at the very back comes next, so clicking again goes through all of them.
-                wins::activate(*w.last().unwrap());
-            }
             None => {
+                self.record_app_use(id, 0.7);
                 self.close(false);
                 self.poke(id, Poke::Hop(STEP));
                 wins::activate(first);
@@ -446,6 +499,9 @@ impl App {
         wins::activate(w);
     }
     fn launch(&mut self, id: String, admin: bool) {
+        self.record_app_use(&id, 1.0);
+        self.st.start_category = None;
+        self.st.start_folder = None;
         self.expect();
         self.close(false);
         self.starts(&id);
@@ -583,7 +639,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::AntigravityPath => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -597,6 +653,10 @@ impl App {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::AntigravityPath => {
+                let p = t.trim_matches('"').to_string();
+                self.set(|c| c.ai.antigravity_path = p);
             }
             _ => {}
         }

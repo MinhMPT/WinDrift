@@ -49,6 +49,26 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the menu pill shows when at rest (or when not interrupted by a temporary alert).
+    PillMode { Dynamic, Greeting, Icon }
+);
+choice!(
+    /// How quickly hovering over an app on the dock shows its window previews.
+    HoverSpeed { Windows, Instant, Relaxed }
+);
+choice!(
+    /// Which Start menu layout is shown.
+    StartStyle { Smooth, Win11 }
+);
+choice!(
+    /// How the All apps section is arranged in the Windows 11 Start menu.
+    StartAppsView { Category, Grid, List }
+);
+choice!(
+    /// How Antigravity quota groups are presented in AI limits.
+    AntigravityDisplay { Separate, Combined }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -185,6 +205,12 @@ pub struct Bar {
     pub middle_click_closes: bool,
     pub labels: bool,
     pub disk: DiskShows,
+    /// What the menu pill shows at rest.
+    pub pill_mode: PillMode,
+    /// Whether the pill displays currently playing media.
+    pub pill_media: bool,
+    /// How quickly hovering an app shows live window previews.
+    pub hover_speed: HoverSpeed,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -205,6 +231,32 @@ impl Bar {
                 self.order.insert(at, Island::Tray);
             }
         }
+    }
+    /// Shift an island one position left (`dir < 0`) or right (`dir > 0`) in `order`.
+    pub fn move_island(&mut self, island: Island, dir: isize) {
+        let Some(pos) = self.order.iter().position(|i| *i == island) else { return };
+        let to = (pos as isize + dir.signum()).clamp(0, self.order.len().saturating_sub(1) as isize) as usize;
+        if to != pos {
+            self.order.swap(pos, to);
+        }
+    }
+    /// Reorder `order` so islands in `primary` appear first in that sequence while keeping all
+    /// other enabled islands and required fixed islands (`Pill`, `Status`, `Apps`).
+    pub fn apply_order_preset(&mut self, primary: &[Island]) {
+        let mut next: Vec<Island> = primary.iter().copied().filter(|i| i.fixed() || self.order.contains(i)).collect();
+        for &i in &self.order {
+            if !next.contains(&i) {
+                next.push(i);
+            }
+        }
+        for must in [Island::Status, Island::Pill, Island::Apps] {
+            if !next.contains(&must) {
+                next.push(must);
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        next.retain(|i| seen.insert(*i));
+        self.order = next;
     }
 }
 
@@ -240,6 +292,8 @@ pub struct SearchCfg {
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    pub start_style: StartStyle,
+    pub apps_view: StartAppsView,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -276,6 +330,14 @@ pub struct Ai {
     /// Read what T3 Code knows.
     pub t3: bool,
     pub codex: bool,
+    /// Antigravity surface toggles (per machine install type).
+    pub antigravity_app: bool,
+    pub antigravity_cli: bool,
+    pub antigravity_ide: bool,
+    pub antigravity_vscode: bool,
+    pub antigravity_display: AntigravityDisplay,
+    /// Optional custom path to `agy.exe` or an exported quota JSON file.
+    pub antigravity_path: String,
     /// Files and https addresses with numbers of one's own.
     pub sources: Vec<String>,
     pub number: Number,
@@ -335,6 +397,9 @@ impl Default for Bar {
             middle_click_closes: false,
             labels: true,
             disk: DiskShows::Free,
+            pill_mode: PillMode::Dynamic,
+            pill_media: false,
+            hover_speed: HoverSpeed::Windows,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -355,7 +420,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, recent: false, all_apps: true, start_style: StartStyle::Smooth, apps_view: StartAppsView::Category }
     }
 }
 impl Default for Alerts {
@@ -376,10 +441,28 @@ impl Default for Feeds {
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self {
+            t3: true,
+            codex: true,
+            antigravity_app: true,
+            antigravity_cli: true,
+            antigravity_ide: true,
+            antigravity_vscode: true,
+            antigravity_display: AntigravityDisplay::Separate,
+            antigravity_path: String::new(),
+            sources: vec![],
+            number: Number::Fullest,
+            count: Count::Left,
+            detail: Detail::Rings,
+            warn: true,
+            accounts: BTreeMap::new(),
+        }
     }
 }
 impl Ai {
+    pub fn antigravity_enabled(&self) -> bool {
+        self.antigravity_app || self.antigravity_cli || self.antigravity_ide || self.antigravity_vscode
+    }
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
         match self.count {
@@ -522,5 +605,38 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+
+    #[test]
+    fn new_defaults_and_order_helpers() {
+        let mut c = Config::default();
+        assert!(!c.bar.pill_media);
+        assert_eq!(c.bar.pill_mode, PillMode::Dynamic);
+        assert_eq!(c.bar.hover_speed, HoverSpeed::Windows);
+        assert_eq!(c.search.start_style, StartStyle::Smooth);
+        assert_eq!(c.search.apps_view, StartAppsView::Category);
+        assert!(c.ai.antigravity_enabled());
+        assert_eq!(c.ai.antigravity_display, AntigravityDisplay::Separate);
+
+        c.bar.order = vec![Island::Tray, Island::Status, Island::Pill, Island::Apps];
+        c.bar.move_island(Island::Pill, -1);
+        assert_eq!(c.bar.order, [Island::Tray, Island::Pill, Island::Status, Island::Apps]);
+        c.bar.move_island(Island::Tray, -1);
+        assert_eq!(c.bar.order[0], Island::Tray, "cannot move past left edge");
+        c.bar.move_island(Island::Apps, 1);
+        assert_eq!(c.bar.order[3], Island::Apps, "cannot move past right edge");
+
+        c.bar.order.push(Island::Cpu);
+        c.bar.apply_order_preset(&[Island::Apps, Island::Pill, Island::Status, Island::Tray]);
+        assert_eq!(c.bar.order, [Island::Apps, Island::Pill, Island::Status, Island::Tray, Island::Cpu]);
+
+        c.ai.antigravity_app = false;
+        c.ai.antigravity_cli = false;
+        c.ai.antigravity_ide = false;
+        c.ai.antigravity_vscode = false;
+        assert!(!c.ai.antigravity_enabled());
+
+        let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!(saved, c);
     }
 }

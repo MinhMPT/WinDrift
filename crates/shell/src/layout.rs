@@ -211,4 +211,31 @@ mod tests {
             assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.bottom() <= ctx.h);
         }
     }
+
+    #[test]
+    fn custom_dock_group_permutations_keep_exact_left_to_right_order() {
+        let sh = shared();
+        for preset in [
+            vec![Island::Tray, Island::Status, Island::Pill, Island::Apps],
+            vec![Island::Apps, Island::Pill, Island::Status, Island::Tray],
+            vec![Island::Pill, Island::Apps, Island::Status, Island::Tray],
+        ] {
+            let (mut ctx, mut st) = screen(1920.0, 1080.0);
+            st.cfg.bar.order = preset.clone();
+            st.cfg.bar.toggle_tray_pin("app:chat:1");
+            let mut icon = smooth_platform::tray::Icon::default();
+            icon.pin_key = "app:chat:1".into();
+            icon.image = Some(smooth_platform::image::Pixels { w: 1, h: 1, bgra: vec![255; 4] }.into());
+            st.tray.push(icon);
+            let placed = islands(&st, &sh, &mut ctx, None);
+            let order: Vec<Island> = placed.iter().map(|(i, _)| *i).collect();
+            assert_eq!(order, preset);
+            for w in placed.windows(2) {
+                assert!(w[0].1.right() <= w[1].1.x, "{:?} overlaps {:?}", w[0], w[1]);
+            }
+            for (_, r) in placed {
+                assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN);
+            }
+        }
+    }
 }

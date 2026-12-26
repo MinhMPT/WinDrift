@@ -172,6 +172,10 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// Fast, zero-overshoot selection cursor for Alt+Tab window switcher.
+    pub fn switcher_ring(&self) -> Option<Spring> {
+        self.spring(60.0, 1.0)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }
@@ -287,5 +291,14 @@ mod tests {
         assert_eq!(m.panel().unwrap().overshoot(), 0.0);
         assert_eq!(m.emerge(1.0).unwrap().overshoot(), 0.0);
         assert!(m.hop().is_zero());
+    }
+
+    #[test]
+    fn switcher_ring_is_much_faster_than_follow() {
+        let m = Motion::default();
+        let (fast, norm) = (m.switcher_ring().unwrap(), m.follow().unwrap());
+        assert_eq!(fast.overshoot(), 0.0);
+        assert!(fast.settle(0.01) < norm.settle(0.01) * 0.5, "fast={} norm={}", fast.settle(0.01), norm.settle(0.01));
+        assert!(Motion { reduced: true, ..Default::default() }.switcher_ring().is_none());
     }
 }

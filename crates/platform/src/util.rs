@@ -242,6 +242,23 @@ pub fn edit(path: &str) -> bool {
 pub fn reveal(path: &str) {
     run("explorer.exe", &format!("/select,\"{path}\""), false);
 }
+/// Open the standard Windows Run dialog.
+pub fn open_run_dialog() {
+    run("explorer.exe", "shell:::{2559a1f3-21d7-11d4-bdaf-00c04f60b9f0}", false);
+}
+/// Prefer Windows Terminal (`wt.exe`) when installed; fall back to `powershell.exe`.
+pub fn terminal_exe() -> &'static str {
+    let win_apps = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join(r"Microsoft\WindowsApps\wt.exe"));
+    if win_apps.is_some_and(|p| p.is_file()) {
+        return "wt.exe";
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        if std::env::split_paths(&path).any(|d| d.join("wt.exe").is_file()) {
+            return "wt.exe";
+        }
+    }
+    "powershell.exe"
+}
 
 /// Ask Windows for the right to bring a window forward. It is granted to whoever sent the last input.
 pub fn earn_foreground() {

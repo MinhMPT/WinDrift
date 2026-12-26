@@ -14,7 +14,7 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.notifications, Tab::Notes), (h.stash, Tab::Stash), (h.todo, Tab::Todo)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
@@ -119,8 +119,22 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            match on {
+                Tab::Stash => {
+                    let top = list.cut_top(28.0);
+                    list.cut_top(6.0);
+                    let [more, clear] = top.center(top.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
+                    ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
+                    ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
+                }
+                Tab::Notes => {
+                    let top = list.cut_top(28.0);
+                    list.cut_top(6.0);
+                    ui.button(top.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+                }
+                Tab::Todo => {}
+            }
+            ui.out.body = Some((list, rows as f32 * row_height(on)));
         }
     }
     if h.calendar {
@@ -284,9 +298,6 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
-            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
-            ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
@@ -321,7 +332,6 @@ pub fn body(ui: &mut Ui) {
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
                 ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
             }
-            ui.button(a.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
         }
     }
 }
@@ -403,4 +413,92 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notifications_tab_is_first_and_default() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let st = State::new(Default::default(), look);
+        assert_eq!(tabs(&st), vec![Tab::Notes, Tab::Stash, Tab::Todo]);
+        assert_eq!(tab(&st), Some(Tab::Notes));
+    }
+
+    fn test_gfx() -> (windows::System::DispatcherQueueController, std::rc::Rc<smooth_compose::Gfx>) {
+        unsafe {
+            let _ = windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_SINGLETHREADED);
+        }
+        let q = unsafe {
+            windows::Win32::System::WinRT::CreateDispatcherQueueController(windows::Win32::System::WinRT::DispatcherQueueOptions {
+                dwSize: std::mem::size_of::<windows::Win32::System::WinRT::DispatcherQueueOptions>() as u32,
+                threadType: windows::Win32::System::WinRT::DQTYPE_THREAD_CURRENT,
+                apartmentType: windows::Win32::System::WinRT::DQTAT_COM_STA,
+            })
+            .unwrap()
+        };
+        (q, smooth_compose::Gfx::new().unwrap())
+    }
+
+    #[test]
+    fn clear_everything_sits_fixed_above_list_for_notes_and_stash() {
+        let (_q, gfx) = test_gfx();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, polish: false, accent: None };
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let chrome_layer = gfx.layer().unwrap();
+        let body_layer = gfx.layer().unwrap();
+
+        let mut st = State::new(Default::default(), look);
+        let paint = |st: &State| {
+            let (pw, ph) = size(st, ctx);
+            let mut chrome = Out::default();
+            chrome_layer
+                .paint(pw, ph, 1.0, |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    draw(&mut ui);
+                    chrome = ui.out;
+                })
+                .unwrap();
+            let mut body_out = Out::default();
+            if let Some((br, bh)) = chrome.body {
+                body_layer
+                    .paint(br.w, bh, 1.0, |p| {
+                        let mut ui = Ui::new(p, st, ctx);
+                        body(&mut ui);
+                        body_out = ui.out;
+                    })
+                    .unwrap();
+            }
+            (chrome, body_out)
+        };
+
+        // Empty Notes and Stash hide action buttons.
+        for t in [Tab::Notes, Tab::Stash] {
+            st.tab = t;
+            let (chrome, _) = paint(&st);
+            assert!(!chrome.spots.iter().any(|s| matches!(s.act, Act::NotesClear | Act::StashClear | Act::Open(What::Clips))));
+        }
+
+        // Non-empty Notes puts Clear everything above the scrollable body, not inside it.
+        st.tab = Tab::Notes;
+        st.notes.push(smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: "mail".into(), title: "Hi".into(), body: "Body".into(), at: 0, face: None, link: None });
+        let (chrome, body_out) = paint(&st);
+        let (body_r, _) = chrome.body.unwrap();
+        let clear = chrome.spots.iter().find(|s| matches!(s.act, Act::NotesClear)).expect("notes clear button must be fixed in draw()");
+        assert!(clear.r.bottom() <= body_r.y, "notes clear button must sit above the scrollable list");
+        assert!(!body_out.spots.iter().any(|s| matches!(s.act, Act::NotesClear)));
+
+        // Non-empty Stash puts Show everything + Clear everything on the same row above the scrollable body, not inside it.
+        st.tab = Tab::Stash;
+        st.stash.items.push(smooth_core::stash::StashItem { id: 1, at: 0, pinned: false, kind: StashKind::Text("hello".into()), picture: None });
+        let (chrome, body_out) = paint(&st);
+        let (body_r, _) = chrome.body.unwrap();
+        let more = chrome.spots.iter().find(|s| matches!(s.act, Act::Open(What::Clips))).expect("stash show everything must be fixed in draw()");
+        let clear = chrome.spots.iter().find(|s| matches!(s.act, Act::StashClear)).expect("stash clear button must be fixed in draw()");
+        assert!((more.r.y - clear.r.y).abs() < 0.5, "both stash buttons share one row");
+        assert!(more.r.bottom() <= body_r.y && clear.r.bottom() <= body_r.y, "both stash buttons must sit above the scrollable list");
+        assert!(!body_out.spots.iter().any(|s| matches!(s.act, Act::StashClear | Act::Open(What::Clips))));
+    }
 }
