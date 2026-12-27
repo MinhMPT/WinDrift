@@ -1,31 +1,36 @@
 # Changes
 
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
-those who use Smooth: what they will notice, in plain words.
+those who use WinDrift: what they will notice, in plain words.
 
 ## 0.6.0
 
 ### New
 
-- Smooth speaks 16 languages: English, Czech, German, Spanish, French, Italian, Hungarian, Polish, Portuguese, Vietnamese, Turkish,
-  Russian, Japanese, Korean, and Chinese in both ways of writing. It follows the language of Windows, or the one you choose under
-  Settings → General.
-- "Dentist tomorrow 3pm" works in all of them, and so does a timer. Smooth also understands the languages of the keyboards you have
-  installed.
+- WinDrift speaks English and Vietnamese on the new v0.6.0 language engine. It follows the language of Windows, or the one you choose
+  under Settings → General.
+- "Dentist tomorrow 3pm", "Nha si ngay mai luc 15:30" and timers like "hengio 10" or "hen gio 1 gio 30 phut" work in both languages,
+  including accentless Vietnamese even when the interface is in English without a Vietnamese keyboard layout.
 - A button in the corner shows the desktop, and a second click brings your windows back. Turn on "Show desktop" under Settings → Bar →
-  Islands. It can be dragged along the bar like the others.
-- Win and Alt+Tab can open Smooth in full-screen games too. They follow what you chose under Settings → Shortcuts.
+  Islands. It can be dragged along the bar like the others, and respects "Lock dock layout".
+- Win and Alt+Tab can open WinDrift in full-screen games too, releasing the cursor when switching out of a game. They follow what you
+  chose under Settings → Shortcuts.
 - Win+N opens the notifications, Win+Ctrl+V the volume of each app, and Ctrl+Esc opens Start.
 - The clipboard list has a button that clears everything you did not keep, and buttons to copy, keep and delete on the chosen row.
-- The limits of Claude can come from the Claude app, without Claude Code. Choose it under Settings → AI limits.
+- The limits of Claude can come from the Claude app, without Claude Code, alongside Antigravity limits. Choose it under Settings → AI
+  limits.
 - A click on the cover or the title of a song opens its player.
-- Alt+Tab shows a picture of minimized windows.
+- Alt+Tab shows a picture of minimized windows and centers a short last row.
 - Your own events count down in the pill, not only those from calendar links.
 - The list of Wi-Fi networks has a button to look again.
-- Every download comes with a checksum and a proof that it was built from the public code.
+- Every download comes with a SHA-256 checksum and a proof that it was built from the public code.
 
 ### Better
 
+- Keeps all WinDrift customizations with full priority: Windows 11 25H2-style Start menu (Category, Grid and List views with a smooth
+  category modal), Antigravity AI limits, Lock dock layout, Jump Lists and status icon menus, the 17-item Win+X menu, Windows
+  notification sound chime without double-ringing, split-privilege global shortcuts for administrator apps, and Alt+Tab hover highlight
+  that never shifts keyboard selection until you click.
 - The settings stay open next to other windows, so you can look something up while you change them.
 - Login codes from notifications are not written to the disk, unless you keep one. Those that older versions kept there are removed.
 - Notifications are read only while something shows them, and only when there are new ones.
@@ -34,42 +39,32 @@ those who use Smooth: what they will notice, in plain words.
 - Panels leave the disks and the power settings alone until something shows them, so they open faster.
 - Search finds names with more accents without typing them, and knows more kinds of web addresses.
 - Chinese, Japanese and Korean text is drawn inside the field while you compose it.
-- Removing Smooth leaves nothing behind that it added elsewhere.
-- The language no longer depends on your region. With Windows in English, Smooth is in English.
+- Removing WinDrift leaves nothing behind that it added elsewhere, including the elevated shortcut helper task.
 
 ### Fixed
 
+- Vietnamese 4-digit codes that look like a year (such as "Mã xác minh là 2024", "Mã: 2024" and "Ma xac thuc la 2025") are found.
+- Screenshot detection (Win+Shift+S) forwards properly from the elevated shortcut helper in deaf mode, and focusing windows keeps
+  synchronous foreground activation alongside the helper.
+- Clearing notifications no longer queries Windows twice or risks hiding brand-new notifications that arrive right after clearing.
+- Explorer restart rebroadcasting only runs once WinDrift owns the tray window, so background icons come back cleanly.
 - The Start menu of Windows should no longer open together with ours. That happened with games like Counter-Strike 2, on a busy PC, and
-  next to PowerToys. If it still does for you, tell us in which game.
+  next to PowerToys.
 - Start opens only when Win was pressed alone, not after a longer shortcut.
-- The taskbar of Windows hides also when Smooth starts before it. A restart of Explorer is no longer held up, and icons in the background
-  come back after it.
-- With space reserved for the bar, windows end where it begins again.
+- The taskbar of Windows hides also when WinDrift starts before it, and reserved bar space keeps windows ending where it begins.
 - The bar stays while the menu of an icon in the background is open. Their menus open next to them, and a double click reaches them.
-- Notifications of Windows make their sound again.
-- Smooth joins WPA3 and older WPA networks, and keeps a saved network when joining fails.
+- WinDrift joins WPA3 and older WPA networks, and keeps a saved network when joining fails.
 - The brightness of a laptop screen is right on battery, and quick settings notice the charger and waking up.
 - Previews of windows come back after the graphics driver was reset.
-- A window closed in Alt+Tab no longer leaves a gap, and a last row that is not full stands in the middle.
-- "Draw on it" opens the picture in newer versions of the Snipping Tool.
+- A window closed in Alt+Tab no longer leaves a gap, and "Draw on it" opens the picture in newer versions of the Snipping Tool.
 - Space on a button no longer types a space into the search field as well.
-- Cleared notifications stay cleared.
 - The pill names only programs that really use the microphone.
 - The limits of Codex come from the newest session of the account you use.
 - Events that repeat once a quarter, every two weeks or on extra dates show on the right days.
-- Login codes that look like a year are found, and telephone numbers are not taken for one.
-- The calculator reads 5,000 as five thousand, and a price is no longer taken for a time.
-- A copy of more than 500 files is kept whole.
-- "Run as administrator" keeps what a shortcut hands to its program.
-- Steam games are in Start once, not twice.
+- The calculator reads 5,000 as five thousand, a price is no longer taken for a time, and telephone numbers are not taken for codes.
+- A copy of more than 500 files is kept whole, "Run as administrator" keeps shortcut arguments, and Steam games appear in Start once.
 
-More than fifty people made this version. For the languages, thank you @AlexBrin, @ltwpzhg3794-cmyk, @NikolaJyun, @giorno3247, @nazunamoe,
-@networkchannel, @pavelsiller, @ardakrt, @aquirozdev, @DeadforKen, @miguepaintball, @VitorAf0nso, @luh3o, @recn1, @23xjzjdfqif123175,
-@Carpethuret and @Taekominami! For everything else, thank you @4i8, @9050nasser, @AakashMutum, @adityasinha-4real, @akashsaladi,
-@benoitzelsmann, @BlackSoul1337, @CJKaufman, @cremedebacuri, @Danielxpj, @daviddimi, @demacrook, @DizaDesire, @dxrk666, @fransobral,
-@GOLDSTEALTH, @Hasher95, @Incognito391, @Istiak-ahamed, @lemon079, @lunar-me, @mirpri, @MMETehrani, @Normolo, @p4c1f1cu5, @pyrosensei,
-@RevKM, @rudycelekli, @saltlake002, @ssh-gaurav, @uqruu8, @vijaydotin, @vladimirdeynichenko, @VoolFI71, @webtools-dotcom, @X1nDi, @Xiasts,
-@yrCodem, @yuvrajsarvaiya505-lgtm, @damian5602, @melkor2193 and @brnmadalena, and everyone who wrote down what went wrong!
+WinDrift 0.6.0 is derived from Smooth v0.6.0 (f8599a8). Thank you to the Smooth contributors for the upstream 0.6.0 release.
 
 ## 0.5.0
 
