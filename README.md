@@ -1,11 +1,29 @@
 <h1 align="center">WinDrift</h1>
 <p align="center">A native Windows 11 desktop shell built in Rust and DirectComposition: a floating bar of glass islands, and one pill that turns into whatever you need.</p>
 
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-1.90%2B-DEA584?logo=rust&logoColor=white" alt="Rust 1.90+" />
+  <img src="https://img.shields.io/badge/Windows%2011-x64-0078D6?logo=windows11&logoColor=white" alt="Windows 11 x64" />
+  <img src="https://img.shields.io/badge/DirectComposition-Direct2D%20%2F%20DirectWrite%20%2F%20D3D11-5C2D91" alt="DirectComposition, Direct2D, DirectWrite, Direct3D 11" />
+  <img src="https://img.shields.io/badge/Win32%20%26%20WinRT-windows--rs%200.62-0078D4" alt="Win32 and WinRT via windows-rs 0.62" />
+  <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="GPL-3.0 License" />
+</p>
+
 ![Dark theme: quick settings, home panel, and Start above the bar](docs/images/dark.jpg)
 
 WinDrift replaces the taskbar, the Start menu, Alt+Tab, and quick settings with a single native program written in Rust and rendered directly by Windows' compositor. No browser engine, no background service, no account.
 
 > **State: 0.5, early.** It is careful with your taskbar, but expect rough edges. `windrift --try` starts it alongside the normal Windows taskbar and changes nothing.
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| **Language & Build** | [Rust](https://www.rust-lang.org/) (Edition 2021, MSRV 1.90+), Cargo 6-crate workspace, `winresource` |
+| **Graphics & UI Compositing** | DirectComposition, Direct2D, DirectWrite, Direct3D 11, DXGI, WIC (zero WebView / Electron) |
+| **Windows Integration** | Win32 & WinRT via [`windows-rs`](https://github.com/microsoft/windows-rs) (`0.62.2`) — DWM, Shell/COM, UI Automation, Task Scheduler, Named Pipes, WinHTTP, Core Audio, WinRT Notifications & Media |
+| **Data & Parsing** | `serde`, `serde_json`, `toml`, native Windows SQLite (`winsqlite3`), pure-Rust CFBF/OLE & `.lnk` Jump List parser |
+| **Target Platform** | Windows 11 (`x64`) |
 
 ## Features
 
@@ -171,6 +189,6 @@ See [docs/DESIGN.md](docs/DESIGN.md) for architecture details and [CONTRIBUTING.
 
 ## License
 
-WinDrift is free software under the [GNU GPL, version 3](LICENSE) (derived from the GPL-3.0 Smooth codebase). The library crates `motion`, `shapes`, and `compose` are dual-licensed under MIT or Apache 2.0. Weather data is provided by [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
+WinDrift is free software under the [GNU GPL, version 3](LICENSE) (forked from [Smooth](https://github.com/fursonek/smooth) by [fursonek](https://github.com/fursonek), licensed under GPL-3.0). The library crates `motion`, `shapes`, and `compose` are dual-licensed under MIT or Apache 2.0. Weather data is provided by [Open-Meteo](https://open-meteo.com) (CC BY 4.0).
 
 WinDrift is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.

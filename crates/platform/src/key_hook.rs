@@ -21,13 +21,20 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
 use windows::Win32::Security::{GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER};
-use windows::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, OPEN_EXISTING, PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND};
+use windows::Win32::Storage::FileSystem::{
+    CreateFileW, ReadFile, WriteFile, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE, OPEN_EXISTING, PIPE_ACCESS_INBOUND,
+    PIPE_ACCESS_OUTBOUND,
+};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
-use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT};
-use windows::Win32::System::TaskScheduler::{IExecAction, IRegisteredTask, ITaskFolder, ITaskService, TaskScheduler, TASK_ACTION_EXEC, TASK_CREATE_OR_UPDATE, TASK_INSTANCES_PARALLEL, TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_HIGHEST};
-use windows::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken, SetEvent, SetProcessWorkingSetSize, WaitForMultipleObjects, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE};
+use windows::Win32::System::TaskScheduler::{
+    IExecAction, IRegisteredTask, ITaskFolder, ITaskService, TaskScheduler, TASK_ACTION_EXEC, TASK_CREATE_OR_UPDATE, TASK_INSTANCES_PARALLEL, TASK_LOGON_INTERACTIVE_TOKEN, TASK_RUNLEVEL_HIGHEST,
+};
+use windows::Win32::System::Threading::{
+    CreateEventW, GetCurrentProcess, OpenProcess, OpenProcessToken, SetEvent, SetProcessWorkingSetSize, WaitForMultipleObjects, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
+};
 use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetLastActivePopup, IsIconic, SetForegroundWindow, ShowWindowAsync, SW_HIDE, SW_MINIMIZE, SW_RESTORE};
@@ -45,17 +52,8 @@ const FLAG_CLIPS: u8 = 0x10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MainToHelper {
-    SetFlags {
-        active: bool,
-        win: bool,
-        alt_tab: bool,
-        volume: bool,
-        clips: bool,
-    },
-    SetSwitcherRect {
-        open: bool,
-        rect: [i32; 4],
-    },
+    SetFlags { active: bool, win: bool, alt_tab: bool, volume: bool, clips: bool },
+    SetSwitcherRect { open: bool, rect: [i32; 4] },
     RefreshHooks,
     FocusWindow(isize),
     ActivateWindow(isize),
@@ -134,13 +132,7 @@ impl MainToHelper {
         match b[0] {
             0x01 => {
                 let f = b[1];
-                Some(MainToHelper::SetFlags {
-                    active: f & FLAG_ACTIVE != 0,
-                    win: f & FLAG_WIN != 0,
-                    alt_tab: f & FLAG_ALT_TAB != 0,
-                    volume: f & FLAG_VOLUME != 0,
-                    clips: f & FLAG_CLIPS != 0,
-                })
+                Some(MainToHelper::SetFlags { active: f & FLAG_ACTIVE != 0, win: f & FLAG_WIN != 0, alt_tab: f & FLAG_ALT_TAB != 0, volume: f & FLAG_VOLUME != 0, clips: f & FLAG_CLIPS != 0 })
             }
             0x02 => Some(MainToHelper::SetSwitcherRect { open: b[1] != 0, rect: [i32_at(4)?, i32_at(8)?, i32_at(12)?, i32_at(16)?] }),
             0x03 => Some(MainToHelper::RefreshHooks),

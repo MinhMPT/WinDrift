@@ -64,13 +64,7 @@ fn bridge_slot() -> &'static Mutex<Option<HelperState>> {
     SLOT.get_or_init(|| Mutex::new(None))
 }
 fn current_flags(active: bool) -> MainToHelper {
-    MainToHelper::SetFlags {
-        active,
-        win: WIN.load(Relaxed),
-        alt_tab: ALT_TAB.load(Relaxed),
-        volume: VOLUME.load(Relaxed),
-        clips: CLIPS.load(Relaxed),
-    }
+    MainToHelper::SetFlags { active, win: WIN.load(Relaxed), alt_tab: ALT_TAB.load(Relaxed), volume: VOLUME.load(Relaxed), clips: CLIPS.load(Relaxed) }
 }
 fn sync_switching_from_key(k: Key) {
     match k {
@@ -311,8 +305,10 @@ impl Machine {
     }
 }
 
+type HookState = (Machine, Option<Post<Key>>, Option<Post<u64>>);
+
 thread_local! {
-    static STATE: RefCell<(Machine, Option<Post<Key>>, Option<Post<u64>>)> = RefCell::new((Machine::default(), None, None));
+    static STATE: RefCell<HookState> = RefCell::new((Machine::default(), None, None));
 }
 
 const OURS: usize = 0x534d_4f4f;
