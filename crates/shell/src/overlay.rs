@@ -373,10 +373,13 @@ impl Overlay {
                             self.bars.Children()?.InsertAtTop(&c.visual)?;
                         }
                     }
+                    if *i == Island::Apps {
+                        s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
+                    }
                     self.bar.push((*i, s));
                 }
                 None => {
-                    let s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
+                    let mut s = Surface::new(&cx, &self.style, size, &what, *r, edge)?;
                     let c = Carrier::new(&self.gfx, &s.glass)?;
                     self.bars.Children()?.InsertAtTop(&c.visual)?;
                     if first || !self.side.shows(*i) {
@@ -384,6 +387,9 @@ impl Overlay {
                         s.glass.show()?;
                     } else {
                         s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
+                    }
+                    if *i == Island::Apps {
+                        s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start))?;
                     }
                     self.carriers.push((*i, c));
                     self.bar.push((*i, s));
