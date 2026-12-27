@@ -155,6 +155,10 @@ There is no telemetry and no account. Automatic update checks are disabled by de
 
 One-time login codes are detected locally from Windows notifications and are never written to disk unless pinned. Clipboard history (including images) is stored only on your PC, skips content marked private by password managers, and can be turned off in *Settings → Privacy*. Notifications are only read while the home panel, the pill, login codes, or notification sound need them. AI plan limits read local files/CLI outputs only.
 
+## Code Signing
+
+Free code signing for official releases is provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See [SECURITY.md](SECURITY.md) for the code signing policy, team roles, and vulnerability reporting instructions.
+
 ## Custom AI Limits
 
 *Settings → AI limits → Something else* accepts a local JSON file path or an `https://` URL:

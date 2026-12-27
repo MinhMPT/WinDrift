@@ -283,11 +283,223 @@ impl Restart {
     }
 }
 
+const CACHE_MAGIC: &[u8; 8] = b"WDTRAY01";
+const MAX_CACHED_ICONS: usize = 256;
+const MAX_ICON_DIM: u32 = 512;
+
+#[derive(Clone, Debug, PartialEq)]
+struct CachedIcon {
+    hwnd: isize,
+    pid: u32,
+    exe: String,
+    uid: u32,
+    guid: u128,
+    pin_key: String,
+    tip: String,
+    hidden: bool,
+    callback: u32,
+    version: u32,
+    image: Option<Pixels>,
+}
+
+fn cache_path() -> std::path::PathBuf {
+    crate::util::data_dir().join("tray_cache.bin")
+}
+
+fn write_str(out: &mut Vec<u8>, s: &str) {
+    let b = s.as_bytes();
+    let len = b.len().min(u32::MAX as usize) as u32;
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&b[..len as usize]);
+}
+
+fn read_bytes<'a>(data: &'a [u8], pos: &mut usize, n: usize) -> Option<&'a [u8]> {
+    let end = pos.checked_add(n)?;
+    let slice = data.get(*pos..end)?;
+    *pos = end;
+    Some(slice)
+}
+
+fn read_u8(data: &[u8], pos: &mut usize) -> Option<u8> {
+    Some(read_bytes(data, pos, 1)?[0])
+}
+
+fn read_u32(data: &[u8], pos: &mut usize) -> Option<u32> {
+    Some(u32::from_le_bytes(read_bytes(data, pos, 4)?.try_into().ok()?))
+}
+
+fn read_i64(data: &[u8], pos: &mut usize) -> Option<i64> {
+    Some(i64::from_le_bytes(read_bytes(data, pos, 8)?.try_into().ok()?))
+}
+
+fn read_u128(data: &[u8], pos: &mut usize) -> Option<u128> {
+    Some(u128::from_le_bytes(read_bytes(data, pos, 16)?.try_into().ok()?))
+}
+
+fn read_str(data: &[u8], pos: &mut usize) -> Option<String> {
+    let len = read_u32(data, pos)? as usize;
+    let slice = read_bytes(data, pos, len)?;
+    std::str::from_utf8(slice).ok().map(str::to_string)
+}
+
+fn encode_cache(entries: &[CachedIcon]) -> Vec<u8> {
+    let count = entries.len().min(MAX_CACHED_ICONS);
+    let mut out = Vec::with_capacity(12 + count * 128);
+    out.extend_from_slice(CACHE_MAGIC);
+    out.extend_from_slice(&(count as u32).to_le_bytes());
+    for e in entries.iter().take(count) {
+        out.extend_from_slice(&(e.hwnd as i64).to_le_bytes());
+        out.extend_from_slice(&e.pid.to_le_bytes());
+        write_str(&mut out, &e.exe);
+        out.extend_from_slice(&e.uid.to_le_bytes());
+        out.extend_from_slice(&e.guid.to_le_bytes());
+        write_str(&mut out, &e.pin_key);
+        write_str(&mut out, &e.tip);
+        out.push(e.hidden as u8);
+        out.extend_from_slice(&e.callback.to_le_bytes());
+        out.extend_from_slice(&e.version.to_le_bytes());
+        match &e.image {
+            Some(img) if img.w > 0 && img.h > 0 && img.w <= MAX_ICON_DIM && img.h <= MAX_ICON_DIM && img.bgra.len() == img.w as usize * img.h as usize * 4 => {
+                out.push(1);
+                out.extend_from_slice(&img.w.to_le_bytes());
+                out.extend_from_slice(&img.h.to_le_bytes());
+                out.extend_from_slice(&img.bgra);
+            }
+            _ => out.push(0),
+        }
+    }
+    out
+}
+
+fn decode_cache(bytes: &[u8]) -> Option<Vec<CachedIcon>> {
+    let mut pos = 0usize;
+    let magic = read_bytes(bytes, &mut pos, CACHE_MAGIC.len())?;
+    if magic != CACHE_MAGIC {
+        return None;
+    }
+    let count = read_u32(bytes, &mut pos)? as usize;
+    if count > MAX_CACHED_ICONS {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let hwnd = read_i64(bytes, &mut pos)? as isize;
+        let pid = read_u32(bytes, &mut pos)?;
+        let exe = read_str(bytes, &mut pos)?;
+        let uid = read_u32(bytes, &mut pos)?;
+        let guid = read_u128(bytes, &mut pos)?;
+        let pin_key = read_str(bytes, &mut pos)?;
+        let tip = read_str(bytes, &mut pos)?;
+        let hidden = read_u8(bytes, &mut pos)? != 0;
+        let callback = read_u32(bytes, &mut pos)?;
+        let version = read_u32(bytes, &mut pos)?;
+        let has_image = read_u8(bytes, &mut pos)?;
+        let image = match has_image {
+            0 => None,
+            1 => {
+                let w = read_u32(bytes, &mut pos)?;
+                let h = read_u32(bytes, &mut pos)?;
+                if w == 0 || h == 0 || w > MAX_ICON_DIM || h > MAX_ICON_DIM {
+                    return None;
+                }
+                let byte_len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+                let bgra = read_bytes(bytes, &mut pos, byte_len)?.to_vec();
+                Some(Pixels { w, h, bgra })
+            }
+            _ => return None,
+        };
+        out.push(CachedIcon { hwnd, pid, exe, uid, guid, pin_key, tip, hidden, callback, version, image });
+    }
+    Some(out)
+}
+
+fn restore_cached(
+    entries: Vec<CachedIcon>,
+    self_pid: u32,
+    is_window: impl Fn(isize) -> bool,
+    pid_of: impl Fn(isize) -> u32,
+    exe_of: impl Fn(u32) -> Option<String>,
+    fallback: impl Fn(isize) -> Option<Pixels>,
+) -> Vec<Icon> {
+    let mut out: Vec<Icon> = Vec::new();
+    for e in entries {
+        if e.hwnd == 0 || e.pid == 0 || e.pid == self_pid {
+            continue;
+        }
+        if !is_window(e.hwnd) || pid_of(e.hwnd) != e.pid {
+            continue;
+        }
+        if !e.exe.is_empty() {
+            if let Some(cur_exe) = exe_of(e.pid) {
+                if !cur_exe.eq_ignore_ascii_case(&e.exe) {
+                    continue;
+                }
+            }
+        }
+        let icon = Icon {
+            hwnd: e.hwnd,
+            uid: e.uid,
+            guid: e.guid,
+            pin_key: e.pin_key,
+            tip: e.tip,
+            image: e.image.or_else(|| fallback(e.hwnd)).map(Into::into),
+            hidden: e.hidden,
+            callback: e.callback,
+            version: e.version,
+        };
+        if icon.of_windows() {
+            continue;
+        }
+        if out.iter().any(|existing| existing.matches(icon.guid, icon.hwnd, icon.uid)) {
+            continue;
+        }
+        out.push(icon);
+    }
+    out
+}
+
+fn save_cache(icons: &[Icon]) {
+    let self_pid = std::process::id();
+    let entries: Vec<CachedIcon> = icons
+        .iter()
+        .filter(|i| !i.of_windows() && i.hwnd != 0)
+        .filter_map(|i| {
+            let pid = window_pid(i.hwnd);
+            if pid == 0 || pid == self_pid {
+                return None;
+            }
+            let exe = crate::util::process_path(pid).unwrap_or_default();
+            Some(CachedIcon {
+                hwnd: i.hwnd,
+                pid,
+                exe,
+                uid: i.uid,
+                guid: i.guid,
+                pin_key: i.pin_key.clone(),
+                tip: i.tip.clone(),
+                hidden: i.hidden,
+                callback: i.callback,
+                version: i.version,
+                image: i.image.as_deref().cloned(),
+            })
+        })
+        .collect();
+    let bytes = encode_cache(&entries);
+    let _ = smooth_core::store::write_atomic(&cache_path(), &bytes);
+}
+
+fn load_cache() -> Vec<Icon> {
+    let Ok(bytes) = std::fs::read(cache_path()) else { return vec![] };
+    let Some(entries) = decode_cache(&bytes) else { return vec![] };
+    restore_cached(entries, std::process::id(), |h| unsafe { IsWindow(Some(hwnd(h))).as_bool() }, window_pid, crate::util::process_path, fallback_icon)
+}
+
 struct Host {
     icons: Vec<Icon>,
     post: Post<Event>,
     explorer_hwnd: isize,
     restart: Restart,
+    dirty: bool,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -459,6 +671,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
+                                host.dirty = true;
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                         }
@@ -483,6 +696,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 let mut rebroadcast = false;
                 let mut ask = vec![];
+                let mut snapshot = None;
                 let dead = HOST.with_borrow_mut(|host| {
                     let host = host.as_mut()?;
                     let cur = explorer().map_or(0, id);
@@ -492,9 +706,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    let dropped = n != host.icons.len();
+                    if dropped {
+                        host.dirty = true;
+                    }
+                    if host.dirty {
+                        host.dirty = false;
+                        snapshot = Some(host.icons.clone());
+                    }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
-                    (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
+                    dropped.then(|| (host.post.clone(), host.icons.clone()))
                 });
+                if let Some(icons) = snapshot {
+                    save_cache(&icons);
+                }
                 if rebroadcast {
                     let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
                     let _ = crate::keys::broadcast_taskbar_created();
@@ -512,6 +737,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             WM_DESTROY => {
+                let snapshot = HOST.with_borrow(|host| host.as_ref().map(|h| h.icons.clone()));
+                if let Some(icons) = snapshot {
+                    save_cache(&icons);
+                }
                 let _ = RemovePropW(h, w!("TaskbandHWND"));
                 PostQuitMessage(0);
                 LRESULT(0)
@@ -537,7 +766,11 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], post, explorer_hwnd: explorer().map_or(0, id), restart: Restart::default() }));
+        let restored = load_cache();
+        HOST.set(Some(Host { icons: restored.clone(), post: post.clone(), explorer_hwnd: explorer().map_or(0, id), restart: Restart::default(), dirty: false }));
+        if !restored.is_empty() {
+            post(Event::Icons(restored));
+        }
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -804,5 +1037,97 @@ mod tests {
         msg.shared = 0x1234;
         msg.data.size = 48;
         assert!(!appbar_needs_remarshal(64, &msg));
+    }
+    #[test]
+    fn tray_cache_round_trips_and_rejects_corrupt_data() {
+        let px = Pixels { w: 2, h: 1, bgra: vec![1, 2, 3, 255, 4, 5, 6, 128] };
+        let entries = vec![
+            CachedIcon {
+                hwnd: 0x1234,
+                pid: 4242,
+                exe: r"C:\Apps\ctdozlite.exe".into(),
+                uid: 7,
+                guid: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
+                pin_key: "guid:0102030405060708090a0b0c0d0e0f10".into(),
+                tip: "ctdozlite — Đang chạy".into(),
+                hidden: false,
+                callback: 0x8001,
+                version: 4,
+                image: Some(px),
+            },
+            CachedIcon {
+                hwnd: 0x5678,
+                pid: 9001,
+                exe: String::new(),
+                uid: 2,
+                guid: 0,
+                pin_key: "class:Tray:2".into(),
+                tip: "Elevated".into(),
+                hidden: true,
+                callback: 0x8002,
+                version: 0,
+                image: None,
+            },
+        ];
+        let encoded = encode_cache(&entries);
+        assert_eq!(decode_cache(&encoded), Some(entries));
+        assert_eq!(decode_cache(b"BADMAGIC"), None);
+        assert_eq!(decode_cache(&encoded[..encoded.len() - 3]), None);
+    }
+    #[test]
+    fn restore_cached_validates_owners_and_deduplicates_with_nim_add() {
+        let px = Pixels { w: 1, h: 1, bgra: vec![9, 9, 9, 255] };
+        let make = |hwnd: isize, pid: u32, exe: &str, uid: u32, guid: u128, img: Option<Pixels>| CachedIcon {
+            hwnd,
+            pid,
+            exe: exe.into(),
+            uid,
+            guid,
+            pin_key: format!("k:{uid}"),
+            tip: format!("tip:{uid}"),
+            hidden: false,
+            callback: 1234,
+            version: 4,
+            image: img,
+        };
+        let entries = vec![
+            make(100, 10, r"C:\Apps\ctdozlite.exe", 1, 0, Some(px.clone())), // valid
+            make(100, 10, r"C:\Apps\ctdozlite.exe", 1, 0, Some(px.clone())), // duplicate
+            make(101, 20, r"C:\Apps\old.exe", 2, 0, Some(px.clone())),       // dead window
+            make(102, 30, r"C:\Apps\reused.exe", 3, 0, Some(px.clone())),    // pid mismatch
+            make(103, 99, r"C:\Apps\self.exe", 4, 0, Some(px.clone())),      // self pid
+            make(104, 40, r"C:\Apps\a.exe", 5, 0, Some(px.clone())),         // exe mismatch
+            make(105, 50, r"C:\Apps\elevated.exe", 6, 0, None),              // elevated (exe_of == None), uses fallback
+        ];
+        let mut restored = restore_cached(
+            entries,
+            99,
+            |h| h != 101,
+            |h| match h {
+                100 => 10,
+                102 => 31,
+                103 => 99,
+                104 => 40,
+                105 => 50,
+                _ => 0,
+            },
+            |p| match p {
+                10 => Some(r"c:\apps\ctdozlite.exe".into()),
+                40 => Some(r"C:\Apps\b.exe".into()),
+                _ => None,
+            },
+            |_| Some(px.clone()),
+        );
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored[0].hwnd, 100);
+        assert_eq!(restored[1].hwnd, 105);
+        assert!(restored[1].image.is_some());
+
+        // Subsequent NIM_ADD for the restored icon updates in place instead of duplicating.
+        let mut b = wire(ADD, 1, NIF_MESSAGE.0 | NIF_TIP.0, "ctdozlite updated");
+        b[8 + 4..16].copy_from_slice(&100u32.to_le_bytes());
+        assert_eq!(apply(&mut restored, &parse(&b).unwrap(), false, |_| None, |_| None, drop), Some(true));
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored[0].tip, "ctdozlite updated");
     }
 }

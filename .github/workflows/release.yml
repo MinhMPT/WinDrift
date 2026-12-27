@@ -14,6 +14,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
+    outputs:
+      unsigned-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
     defaults:
       run:
         shell: bash
@@ -32,16 +34,51 @@ jobs:
       - run: cargo build --release --locked -p smooth-shell
       - name: It says what it should
         run: test "$(target/release/windrift.exe --version | tr -d '\r')" = "WinDrift ${TAG#v}"
-      - run: mkdir out && cp target/release/windrift.exe notes.md out && cd out && sha256sum -t windrift.exe > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - name: Upload unsigned binary
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
         with:
-          name: release
-          path: out
+          name: unsigned
+          path: target/release/windrift.exe
+          if-no-files-found: error
+      - name: Upload release notes
+        uses: actions/upload-artifact@v4
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+
+  # Optional SignPath Foundation signing; runs automatically once SIGNPATH_ORGANIZATION_ID is configured.
+  sign:
+    needs: build
+    if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Submit signing request
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'windrift' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ needs.build.outputs.unsigned-artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - name: Verify signed binary exists
+        run: test -f signed/windrift.exe
+      - name: Upload signed binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: signed
+          path: signed/windrift.exe
           if-no-files-found: error
 
   # Only this may write, and it runs nothing but the steps below.
   publish:
-    needs: build
+    needs: [build, sign]
+    if: ${{ !failure() && !cancelled() && needs.build.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -56,10 +93,25 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: release
+          name: notes
           path: out
-      - run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Download signed binary
+        if: ${{ needs.sign.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: signed
+          path: out
+      - name: Download unsigned binary
+        if: ${{ needs.sign.result != 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+          path: out
+      - name: Generate and verify SHA-256 checksum
         working-directory: out
+        run: |
+          sha256sum -t windrift.exe > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
       - name: Attest build provenance
         uses: actions/attest@v4
         with:

@@ -242,12 +242,48 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
     unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST).0 as isize }
 }
 
+/// Delegate launching to `explorer.exe` via `IShellWindows` → `IShellDispatch2::ShellExecute`
+/// so launched apps are parented to Explorer rather than WinDrift.
+fn shell_execute_via_explorer(target: &str, args: &str, dir: &str, verb: &str) -> bool {
+    use windows::Win32::System::Variant::VARIANT;
+    let init = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let need_uninit = init.is_ok();
+    let res = (|| -> Result<()> {
+        unsafe {
+            let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_LOCAL_SERVER)?;
+            let loc = VARIANT::from(CSIDL_DESKTOP as i32);
+            let empty = VARIANT::default();
+            let mut hwnd = 0i32;
+            let disp = windows.FindWindowSW(&loc, &empty, SWC_DESKTOP, &mut hwnd, SWFO_NEEDDISPATCH)?;
+            let sp: IServiceProvider = disp.cast()?;
+            let browser: IShellBrowser = sp.QueryService(&SID_STopLevelBrowser)?;
+            let view: IShellView = browser.QueryActiveShellView()?;
+            let bg: IDispatch = view.GetItemObject(SVGIO_BACKGROUND)?;
+            let folder: IShellFolderViewDual = bg.cast()?;
+            let app: IShellDispatch2 = folder.Application()?.cast()?;
+            let v_args = if args.is_empty() { VARIANT::default() } else { VARIANT::from(args) };
+            let v_dir = if dir.is_empty() { VARIANT::default() } else { VARIANT::from(dir) };
+            let v_verb = VARIANT::from(verb);
+            let v_show = VARIANT::from(SW_SHOWNORMAL.0);
+            app.ShellExecute(&BSTR::from(target), &v_args, &v_dir, &v_verb, &v_show)
+        }
+    })();
+    if need_uninit {
+        unsafe { CoUninitialize() };
+    }
+    res.is_ok()
+}
+
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let verb = if admin { "runas" } else { "open" };
+    if shell_execute_via_explorer(target, args, &dir, verb) {
+        return true;
+    }
     unsafe {
         let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
@@ -255,6 +291,9 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 }
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
+    if shell_execute_via_explorer(path, "", "", "edit") {
+        return true;
+    }
     unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
 /// Show a file selected in its folder.
