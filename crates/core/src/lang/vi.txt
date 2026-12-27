@@ -665,3 +665,5 @@ Elevated keyboard helper is active: shortcuts work in administrator apps too. = 
 Elevated keyboard helper is not active = Tiến trình phím tắt quyền cao chưa hoạt động
 Allow once so shortcuts work in administrator windows = Cấp quyền một lần để phím tắt hoạt động trong cửa sổ quản trị
 Enable = Bật
+Only show WinDrift notifications = Chỉ hiện thông báo từ WinDrift
+Hides native Windows banners and sounds while WinDrift is running, regardless of Do not disturb; restores automatically on exit = Ẩn banner và tiếng mặc định của Windows khi WinDrift chạy (bất kể có bật Do Not Disturb hay không); tự khôi phục khi thoát

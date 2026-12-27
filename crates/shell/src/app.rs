@@ -1317,6 +1317,7 @@ impl App {
                 keys::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
+                notify::restore_windows_banners();
             }
         }
         self.wallpaper();
@@ -1368,6 +1369,17 @@ impl App {
             self.st.tray.clear();
         }
         self.reserve();
+        self.sync_windows_banners();
+    }
+    fn sync_windows_banners(&self) {
+        if self.run.trial || self.run.hands_off {
+            return;
+        }
+        if self.st.cfg.alerts.only_windrift {
+            notify::suppress_windows_banners();
+        } else {
+            notify::restore_windows_banners();
+        }
     }
     /// Explicitly request UAC authorization for the elevated keyboard hook helper.
     pub fn elevate_keys(&mut self) {
@@ -1882,7 +1894,7 @@ impl App {
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
-                    self.toast(n);
+                    self.toast(n, true);
                 }
             }
         }
@@ -1891,15 +1903,16 @@ impl App {
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
     }
-    fn chime(&mut self, silent: bool) {
+    fn chime(&mut self, silent: bool, windows_played: bool) {
         let now = Instant::now();
-        if should_play_sound(self.st.cfg.alerts.sound, self.quiet(), self.game, silent, self.last_sound, now) {
+        if should_play_sound(self.st.cfg.alerts.sound, self.quiet(), self.game, silent, windows_played, self.last_sound, now) {
             self.last_sound = Some(now);
             notify::play_sound();
         }
     }
-    /// Let the pill say something.
-    pub fn toast(&mut self, n: notify::Note) {
+    /// Let the pill say something. `from_windows` is true for Windows toasts read via
+    /// `UserNotificationListener` so we skip our own chime when Windows already played its sound.
+    pub fn toast(&mut self, n: notify::Note, from_windows: bool) {
         // The same thing said twice: by a program and by the phone, or as a balloon that Windows
         // turns into a notification.
         let text = format!("{}\n{}", n.title, n.body);
@@ -1912,7 +1925,8 @@ impl App {
         if self.st.cfg.alerts.agents != Agents::Off && self.st.t3().is_some_and(|a| a.id == self.st.sender(&n)) {
             return;
         }
-        self.chime(n.silent);
+        let windows_played = from_windows && !notify::windows_silenced();
+        self.chime(n.silent, windows_played);
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
         if self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
@@ -2016,7 +2030,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, silent: false });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, silent: false }, false);
                 }
             }
         }
@@ -2037,7 +2051,7 @@ impl App {
         }
         if self.st.cfg.ai.warn && !self.quiet() {
             if !news.is_empty() {
-                self.chime(false);
+                self.chime(false, false);
             }
             for (name, t, w) in news {
                 let what = crate::views::widgets::window_name(&w);
@@ -2068,7 +2082,7 @@ impl App {
         }
         let body = [crate::views::bar::doing(a.phase), a.project.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" · ");
         self.say(&a.title, &body);
-        self.chime(false);
+        self.chime(false, false);
         if let Some(t) = &mut self.st.toast {
             (t.note.app, t.note.aumid, t.to) = ("T3 Code".into(), app, To::Thread(a.id));
         }
@@ -2107,7 +2121,7 @@ impl App {
     /// A word about a version; a click on it shows more.
     fn say_update(&mut self, title: &str, body: &str) {
         self.say(title, body);
-        self.chime(false);
+        self.chime(false, false);
         if let Some(t) = &mut self.st.toast {
             t.to = To::Update;
             t.until += Duration::from_secs(6);
@@ -2223,6 +2237,9 @@ impl App {
             self.st.notes.clear();
             self.st.notes_denied = false;
         }
+        if was.alerts.only_windrift != now.alerts.only_windrift {
+            self.sync_windows_banners();
+        }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
@@ -2292,6 +2309,7 @@ impl App {
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
+            notify::restore_windows_banners();
         }
     }
 
@@ -2309,8 +2327,8 @@ impl App {
 /// Minimum gap between two notification chimes to avoid overlapping audio bursts.
 const SOUND_COOLDOWN: Duration = Duration::from_secs(1);
 
-fn should_play_sound(enabled: bool, quiet: bool, game: bool, silent: bool, last: Option<Instant>, now: Instant) -> bool {
-    enabled && !quiet && !game && !silent && last.is_none_or(|t| now.saturating_duration_since(t) >= SOUND_COOLDOWN)
+fn should_play_sound(enabled: bool, quiet: bool, game: bool, silent: bool, windows_played: bool, last: Option<Instant>, now: Instant) -> bool {
+    enabled && !quiet && !game && !silent && !windows_played && last.is_none_or(|t| now.saturating_duration_since(t) >= SOUND_COOLDOWN)
 }
 
 /// Whether WinDrift should step aside for a game.
@@ -2347,13 +2365,14 @@ mod tests {
         let long_ago = now.checked_sub(Duration::from_secs(2));
         let just_now = now.checked_sub(Duration::from_millis(400));
 
-        assert!(should_play_sound(true, false, false, false, None, now));
-        assert!(should_play_sound(true, false, false, false, long_ago, now));
-        assert!(!should_play_sound(false, false, false, false, None, now));
-        assert!(!should_play_sound(true, true, false, false, None, now));
-        assert!(!should_play_sound(true, false, true, false, None, now));
-        assert!(!should_play_sound(true, false, false, true, None, now));
-        assert!(!should_play_sound(true, false, false, false, just_now, now));
+        assert!(should_play_sound(true, false, false, false, false, None, now));
+        assert!(should_play_sound(true, false, false, false, false, long_ago, now));
+        assert!(!should_play_sound(false, false, false, false, false, None, now));
+        assert!(!should_play_sound(true, true, false, false, false, None, now));
+        assert!(!should_play_sound(true, false, true, false, false, None, now));
+        assert!(!should_play_sound(true, false, false, true, false, None, now));
+        assert!(!should_play_sound(true, false, false, false, true, None, now));
+        assert!(!should_play_sound(true, false, false, false, false, just_now, now));
     }
 
     #[test]

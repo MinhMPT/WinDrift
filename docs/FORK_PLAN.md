@@ -12,7 +12,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 | Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
 | Tag chính thức | `v0.6.0` (commit `f8599a8`) |
 | Commit gốc ngay trước bản local | `f8599a8` — *Version 0.6.0* |
-| Nhánh làm việc local | `merge/upstream-v0.6.0` *(tách từ `main` tại `59a2ad1`)* |
+| Nhánh làm việc local | `main` *(đã merge `merge/upstream-v0.6.0` tại `b6e7f77`, tag `v0.6.0` trên `origin` tại `b6e7f77`, cập nhật `CHANGELOG.md` tại `51c7681`)* |
 | Các commit local trước merge (`54532c4..59a2ad1`) | `e5517fb`, `a9bed72`, `ae593f2`, `fc391a6`, `efec6ce`, `e0705b0`, `74c33fd`, `59a2ad1` |
 | Tổng thay đổi gốc trước merge (`54532c4..59a2ad1`) | `70 files changed` |
 
@@ -25,7 +25,9 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 - `e0705b0` — *Fix global shortcuts over elevated apps with split-privilege key hook helper*
 - `74c33fd` — *Fix Alt+Tab switcher sync with elevated key hook helper*
 - `59a2ad1` — *Format key hook files and add Tech Stack badges to README*
-- Merge `v0.6.0` (`f8599a8`) trên nhánh `merge/upstream-v0.6.0`: giữ ưu tiên toàn bộ tùy biến WinDrift (Start 25H2, Antigravity, Lock layout, Preview order, Jump List, Status menus, `App::chime()` không `NonRudeHWND`, split-privilege `key_hook.rs` đồng bộ đủ cờ/phím v0.6.0, chỉ giữ 2 ngôn ngữ `en`/`vi` trên engine i18n/NLP/IME mới, bỏ Discord Smooth), tiếp nhận các tính năng/sửa lỗi v0.6.0 (ShowDesktop island, modeless Settings, Claude app limits, minimized Alt+Tab preview & căn giữa hàng cuối, Clipboard clear/row actions, Wi-Fi refresh, clickable media cover, live wallpaper input region, own events in pill, `SHA256SUMS` + attestation release workflow).
+- `b6e7f77` — *Merge upstream Smooth v0.6.0 into WinDrift*: giữ ưu tiên toàn bộ tùy biến WinDrift (Start 25H2, Antigravity, Lock layout, Preview order, Jump List, Status menus, split-privilege `key_hook.rs` đồng bộ đủ cờ/phím v0.6.0, chỉ giữ 2 ngôn ngữ `en`/`vi` trên engine i18n/NLP/IME mới kèm tiếng Việt không dấu/viết tắt, bỏ Discord Smooth), tiếp nhận các tính năng/sửa lỗi v0.6.0 (ShowDesktop island, modeless Settings, Claude app limits, minimized Alt+Tab preview & căn giữa hàng cuối, Clipboard clear/row actions, Wi-Fi refresh, clickable media cover, live wallpaper input region, own events in pill, `SHA256SUMS` + attestation release workflow).
+- `51c7681` — *Update CHANGELOG.md for WinDrift 0.6.0 release*
+- *(commit tiếp theo)* — *Fix notification double-chime and add WinDrift-only notifications option*: khôi phục `NonRudeHWND`, thêm `notify::windows_silenced()` chống kêu trùng với Windows Toast, và thêm tùy chọn `alerts.only_windrift` dùng COM `IQuietHoursSettings` kèm backup/khôi phục an toàn qua `quiet.txt`.
 
 > **Lưu ý git:** Repo local đã cấu hình remote `upstream` (`https://github.com/fursonek/smooth.git`). Khi cần kéo bản mới từ repo chính thức, chạy bước 2 ở [Mục 3](#3-quy-trình-so-sánh--merge-khi-bản-chính-thức-cập-nhật).
 
@@ -100,12 +102,15 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
     - Thêm menu chuột phải riêng cho `StatusBattery`, `StatusNetwork`, `StatusClock` mở thẳng trang `ms-settings:`.
     - **File chính:** `crates/platform/src/jumplist.rs` *(mới)*, `crates/platform/src/lib.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/menu.rs`, `crates/core/src/lang/vi.txt`.
 
-12. **Âm thanh thông báo kiểu Windows**
+12. **Âm thanh thông báo & kiểm soát banner Windows**
     - Thêm `toast::silent(xml)` nhận diện cờ `<audio silent="true"/>` từ payload thông báo Windows và trường `Note.silent`.
     - Thêm cấu hình `alerts.sound: bool` (mặc định `true`), công tắc **Play sound** trong **Settings → Notifications** và chuỗi tiếng Việt tương ứng.
     - Thêm `notify::play_sound()` dùng Win32 `PlaySoundW` bất đồng bộ: ưu tiên alias `Notification.Default` theo Windows Sound Scheme, fallback về `%SystemRoot%\Media\Windows Notify System Generic.wav`.
-    - Thêm `SOUND_COOLDOWN` (`1s`), `should_play_sound(...)` và `App::chime(...)`: phát cho thông báo Windows, tray balloon (gồm mã OTP và cả khi tắt *Show in the pill*), AI limits, T3 Code agents, cập nhật phiên bản; không phát cho phản hồi thao tác nhỏ (`say()`) và giữ nguyên `MessageBeep` của `timer_done()`; im lặng khi tắt `alerts.sound`, bật *Do not disturb*/chạy *Focus timer*, chơi game toàn màn hình, app bị mute, thông báo trùng/screenshot, hoặc `<audio silent="true"/>`.
-    - **File chính:** `crates/core/src/toast.rs`, `crates/core/src/config.rs`, `crates/core/src/lang/vi.txt`, `crates/platform/src/notify.rs`, `crates/shell/src/app.rs`, `crates/shell/src/render.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/settings.rs`.
+    - Khôi phục `SetPropW(h, w!("NonRudeHWND"), ...)` trên cả 2 cửa sổ `show` và `input` trong `win.rs` để Windows ngừng nhận nhầm WinDrift là app fullscreen và tự bật/tắt *Do Not Disturb* chập chờn.
+    - Thêm `notify::windows_silenced()` kiểm tra đồng thời `windows_banners_suppressed()`, `WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED`, `NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND`, và `SHQueryUserNotificationState`; `App::toast(n, from_windows)` / `App::chime(silent, windows_played)` bỏ qua tiếng chuông của WinDrift khi Windows Toast đã tự phát tiếng gốc (vẫn luôn phát cho Tray Balloon, AI limits, T3 Code agents, và cập nhật phiên bản).
+    - Thêm tùy chọn `alerts.only_windrift: bool` (mặc định `false`, công tắc **Only show WinDrift notifications / Chỉ hiện thông báo từ WinDrift** trong **Settings → Notifications**): dùng COM `IQuietHoursSettings` chuyển profile DND sang `Microsoft.QuietHoursProfile.AlarmsOnly` khi WinDrift chạy (ẩn toàn bộ banner và tiếng mặc định Windows bất kể DND, giữ `UserNotificationListener` hoạt động bình thường); lưu profile gốc vào `quiet.txt` bằng `write_atomic` và tự khôi phục khi tắt công tắc, thoát app, crash (`guard.rs`), gỡ cài đặt (`install.rs`), startup/panic recovery hoặc chạy `--restore` (`main.rs`). Bỏ qua trong chế độ `--try` / `hands_off`.
+    - Thêm `SOUND_COOLDOWN` (`1s`), `should_play_sound(...)` và `App::chime(...)`: không phát cho phản hồi thao tác nhỏ (`say()`) và giữ nguyên `MessageBeep` của `timer_done()`; im lặng khi tắt `alerts.sound`, bật *Do not disturb*/chạy *Focus timer*, chơi game toàn màn hình, app bị mute, thông báo trùng/screenshot, `<audio silent="true"/>`, hoặc khi Windows đã tự phát tiếng.
+    - **File chính:** `crates/core/src/toast.rs`, `crates/core/src/config.rs`, `crates/core/src/lang/vi.txt`, `crates/platform/src/notify.rs`, `crates/shell/src/app.rs`, `crates/shell/src/guard.rs`, `crates/shell/src/install.rs`, `crates/shell/src/main.rs`, `crates/shell/src/render.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/win.rs`.
 
 13. **Phím tắt toàn cục hoạt động trên ứng dụng Administrator (Split-Privilege Helper)**
     - Giữ tiến trình WinDrift chính ở mức quyền thường `asInvoker` (Medium integrity) để bảo toàn OLE drag-and-drop, WinRT API, autostart và mở app con không bị leo thang quyền.
@@ -123,14 +128,14 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 
 | Crate / Khu vực | File | Mức độ conflict dự kiến |
 |---|---|---|
-| Repo & CI | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md` | Trung bình ở `Cargo.toml`, `README.md` |
+| Repo & CI | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md` | Trung bình ở `Cargo.toml`, `README.md` |
 | `smooth-compose` | `painter.rs` | Thấp |
 | `smooth-core` | `config.rs`, `lang/vi.txt`, `i18n.rs` *(đã xóa `pl.txt` và 14 ngôn ngữ khác)* | **Cao** |
 | `smooth-core` | `codes.rs`, `edit.rs`, `lib.rs`, `quickadd.rs`, `release.rs`, `search.rs`, `start.rs` *(mới)*, `stash.rs`, `store.rs`, `toast.rs`, `usage.rs`, `tests/garbage.rs` | Trung bình (trừ `start.rs`) |
 | `smooth-motion` | `lib.rs` | Thấp |
 | `smooth-platform` | `apps.rs`, `jumplist.rs` *(mới)*, `key_hook.rs` *(mới)*, `keys.rs`, `lib.rs`, `notify.rs`, `tray.rs`, `util.rs`, `wins.rs` | **Cao** ở `keys.rs`, `notify.rs` (thấp ở file mới) |
 | `smooth-shell` (build & res) | `Cargo.toml`, `build.rs`, `res/smooth.ico` *(xóa)*, `res/windrift.ico` *(mới)*, `res/windrift.manifest` *(đổi tên từ `smooth.manifest`)* | Trung bình |
-| `smooth-shell` | `acts.rs`, `app.rs`, `clips.rs`, `input.rs`, `install.rs`, `jobs.rs`, `layout.rs`, `main.rs`, `overlay.rs`, `render.rs`, `search.rs`, `state.rs`, `surface.rs`, `ui.rs`, `uia.rs`, `update.rs`, `win.rs` | **Cao** ở `acts.rs`, `app.rs`, `input.rs`, `surface.rs` |
+| `smooth-shell` | `acts.rs`, `app.rs`, `clips.rs`, `guard.rs`, `input.rs`, `install.rs`, `jobs.rs`, `layout.rs`, `main.rs`, `overlay.rs`, `render.rs`, `search.rs`, `state.rs`, `surface.rs`, `ui.rs`, `uia.rs`, `update.rs`, `win.rs` | **Cao** ở `acts.rs`, `app.rs`, `input.rs`, `surface.rs` |
 | `smooth-shell/views` | `bar.rs`, `clips.rs`, `home.rs`, `menu.rs`, `mod.rs`, `quick.rs`, `settings.rs`, `start.rs`, `switcher.rs`, `welcome.rs`, `widgets.rs` | **Cao** ở `bar.rs`, `settings.rs`, `start.rs` |
 | Tài liệu & ảnh | `docs/images/banner.webp` *(xóa)*, `docs/images/dark.jpg`, `docs/images/light.jpg`, `docs/FORK_PLAN.md` *(tạo lại / cập nhật)* | Thấp |
 

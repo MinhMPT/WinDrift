@@ -124,6 +124,7 @@ pub fn uninstall() -> Done {
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore();
+    smooth_platform::notify::restore_windows_banners();
     smooth_platform::key_hook::remove_task();
     if claude_undo().is_ok() {
         // Both were only there to give the status line back.

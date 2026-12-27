@@ -67,7 +67,10 @@ fn main() {
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--key-hook" => smooth_platform::key_hook::run_helper(&args[1..]),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
-        "--restore" => taskbar::restore(),
+        "--restore" => {
+            taskbar::restore();
+            smooth_platform::notify::restore_windows_banners();
+        }
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
@@ -102,6 +105,7 @@ fn run(trial: bool) {
     if !trial {
         // A copy that did not end properly may have left the taskbar hidden.
         taskbar::give_back(PATIENCE);
+        smooth_platform::notify::restore_windows_banners();
         guard::start();
     }
     let before = std::panic::take_hook();
@@ -114,11 +118,13 @@ fn run(trial: bool) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);
+            smooth_platform::notify::restore_windows_banners();
             install::failed(&e);
             std::process::exit(1);
         }
         Err(_) => {
             taskbar::give_back(PATIENCE);
+            smooth_platform::notify::restore_windows_banners();
             std::process::exit(guard::PANIC as i32);
         }
     }

@@ -8,6 +8,7 @@ use std::ffi::CStr;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 use windows::core::*;
 use windows::UI::Notifications::Management::*;
@@ -132,6 +133,156 @@ pub fn play_sound() {
 
 /// Removing or clearing a notification through the listener does not always take: Windows keeps handing
 /// the same ones back, so they would reappear. We remember the ids the user got rid of and leave them out
+fn windows_quiet_hours() -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    const WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED: u64 = 0x0D83_063E_A3BF_1C75;
+    type NtQueryWnfStateDataFn = unsafe extern "system" fn(*const u64, *const std::ffi::c_void, *const std::ffi::c_void, *mut u32, *mut u32, *mut u32) -> i32;
+    unsafe {
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else { return false };
+        let Some(proc) = GetProcAddress(ntdll, s!("NtQueryWnfStateData")) else { return false };
+        let query: NtQueryWnfStateDataFn = std::mem::transmute(proc);
+        let (mut stamp, mut profile, mut len) = (0u32, 0u32, size_of::<u32>() as u32);
+        let status = query(&WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED, std::ptr::null(), std::ptr::null(), &mut stamp, &mut profile, &mut len);
+        status == 0 && len >= size_of::<u32>() as u32 && profile != 0
+    }
+}
+
+fn windows_sound_enabled() -> bool {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut val = 1u32;
+    let mut size = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"),
+            w!("NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut val as *mut _ as *mut _),
+            Some(&mut size),
+        )
+    };
+    if status == ERROR_SUCCESS {
+        val != 0
+    } else {
+        true
+    }
+}
+
+fn windows_accepts_notifications() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
+    matches!(unsafe { SHQueryUserNotificationState() }, Ok(QUNS_ACCEPTS_NOTIFICATIONS) | Err(_))
+}
+
+fn is_windows_silenced(quiet_hours: bool, sound_enabled: bool, accepts: bool) -> bool {
+    quiet_hours || !sound_enabled || !accepts
+}
+
+const CLSID_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf);
+const IID_I_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0x6bff4732_81ec_4ffb_ae67_b6c1bc29631f);
+const SUPPRESSED_PROFILE: &str = "Microsoft.QuietHoursProfile.AlarmsOnly";
+const DEFAULT_PROFILE: &str = "Microsoft.QuietHoursProfile.Unrestricted";
+
+#[repr(C)]
+struct IQuietHoursSettingsVtbl {
+    base: IUnknown_Vtbl,
+    get_user_selected_profile: unsafe extern "system" fn(*mut std::ffi::c_void, *mut PWSTR) -> HRESULT,
+    put_user_selected_profile: unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR) -> HRESULT,
+}
+
+fn with_quiet_hours<T>(f: impl FnOnce(*mut std::ffi::c_void, &IQuietHoursSettingsVtbl) -> Option<T>) -> Option<T> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED};
+    unsafe {
+        let init_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let res = (|| {
+            let unk: IUnknown = CoCreateInstance(&CLSID_QUIET_HOURS_SETTINGS, None, CLSCTX_LOCAL_SERVER).ok()?;
+            let mut raw = std::ptr::null_mut();
+            let hr = (Interface::vtable(&unk).QueryInterface)(unk.as_raw(), &IID_I_QUIET_HOURS_SETTINGS, &mut raw);
+            if hr.is_err() || raw.is_null() {
+                return None;
+            }
+            let vtbl = &**(raw as *const *const IQuietHoursSettingsVtbl);
+            let out = f(raw, vtbl);
+            (vtbl.base.Release)(raw);
+            out
+        })();
+        if init_ok {
+            CoUninitialize();
+        }
+        res
+    }
+}
+
+fn get_quiet_profile() -> Option<String> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    with_quiet_hours(|raw, vtbl| unsafe {
+        let mut ptr = PWSTR::null();
+        let hr = (vtbl.get_user_selected_profile)(raw, &mut ptr);
+        if hr.is_err() || ptr.is_null() {
+            return None;
+        }
+        let s = ptr.to_string().ok();
+        CoTaskMemFree(Some(ptr.0 as _));
+        s
+    })
+}
+
+fn set_quiet_profile(profile: &str) -> bool {
+    let wide = HSTRING::from(profile);
+    with_quiet_hours(|raw, vtbl| unsafe { (vtbl.put_user_selected_profile)(raw, PCWSTR(wide.as_ptr())).is_ok().then_some(()) }).is_some()
+}
+
+fn quiet_note() -> PathBuf {
+    crate::util::data_dir().join("quiet.txt")
+}
+
+fn quiet_restore_target(saved: &str) -> &str {
+    let trimmed = saved.trim();
+    if trimmed.is_empty() {
+        DEFAULT_PROFILE
+    } else {
+        trimmed
+    }
+}
+
+static QUIET_LOCK: Mutex<()> = Mutex::new(());
+
+/// Whether WinDrift has saved and overridden Windows' Do Not Disturb profile.
+pub fn windows_banners_suppressed() -> bool {
+    quiet_note().exists()
+}
+
+/// Switches Windows Do Not Disturb to Alarms Only while WinDrift runs so only WinDrift shows
+/// banners and plays chimes, saving the previous profile to `quiet.txt` for safe restoration.
+pub fn suppress_windows_banners() {
+    let _g = QUIET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = quiet_note();
+    if !path.exists() {
+        let Some(prev) = get_quiet_profile().filter(|s| !s.trim().is_empty()) else { return };
+        if smooth_core::store::write_atomic(&path, prev.trim().as_bytes()).is_err() {
+            return;
+        }
+    }
+    let _ = set_quiet_profile(SUPPRESSED_PROFILE);
+}
+
+/// Restores Windows' previous Do Not Disturb profile from `quiet.txt` if WinDrift overrode it.
+pub fn restore_windows_banners() {
+    let _g = QUIET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = quiet_note();
+    let Ok(saved) = std::fs::read_to_string(&path) else { return };
+    let target = quiet_restore_target(&saved);
+    let _ = set_quiet_profile(target);
+    let _ = std::fs::remove_file(path);
+}
+
+/// Whether Windows is currently suppressing its own toast sound (Do Not Disturb / Focus Assist,
+/// global notification sound disabled, or non-accepting user notification state).
+pub fn windows_silenced() -> bool {
+    windows_banners_suppressed() || is_windows_silenced(windows_quiet_hours(), windows_sound_enabled(), windows_accepts_notifications())
+}
+
 /// until Windows drops them for good. `present` are the ids it lists now; `cleared` means the user just
 /// cleared everything.
 fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
@@ -331,5 +482,21 @@ mod tests {
         assert!(gone.contains(&7), "held back while Windows still lists it");
         still_gone(&mut gone, &[8], false);
         assert!(gone.is_empty(), "forgotten once Windows drops it");
+    }
+
+    #[test]
+    fn windows_silenced_combines_dnd_sound_and_quns_states() {
+        assert!(!is_windows_silenced(false, true, true));
+        assert!(is_windows_silenced(true, true, true));
+        assert!(is_windows_silenced(false, false, true));
+        assert!(is_windows_silenced(false, true, false));
+        assert!(is_windows_silenced(true, false, false));
+    }
+
+    #[test]
+    fn quiet_restore_target_falls_back_to_unrestricted() {
+        assert_eq!(quiet_restore_target("Microsoft.QuietHoursProfile.PriorityOnly\n"), "Microsoft.QuietHoursProfile.PriorityOnly");
+        assert_eq!(quiet_restore_target("   \r\n "), DEFAULT_PROFILE);
+        assert_eq!(quiet_restore_target(""), DEFAULT_PROFILE);
     }
 }

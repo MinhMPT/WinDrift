@@ -331,6 +331,8 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub sound: bool,
+    /// Suppress native Windows toast banners and sounds while WinDrift runs (regardless of Windows DND).
+    pub only_windrift: bool,
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
@@ -461,7 +463,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, sound: true, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, sound: true, only_windrift: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -545,7 +547,7 @@ impl Config {
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
-        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.alerts.sound
+        self.home.notifications || self.alerts.in_pill || self.alerts.codes || self.alerts.sound || self.alerts.only_windrift
     }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
@@ -673,6 +675,8 @@ mod tests {
         assert!(!Config::parse("[general]\nelevated_keys = false\n").general.elevated_keys);
         assert!(c.alerts.sound);
         assert!(!Config::parse("[alerts]\nsound = false\n").alerts.sound);
+        assert!(!c.alerts.only_windrift);
+        assert!(Config::parse("[alerts]\nonly_windrift = true\n").alerts.only_windrift);
         assert_eq!(c.bar.preview_order, PreviewOrder::Recent);
         assert_eq!(c.bar.pill_mode, PillMode::Dynamic);
         assert_eq!(c.bar.hover_speed, HoverSpeed::Windows);
