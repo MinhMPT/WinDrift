@@ -390,12 +390,6 @@ fn rows(l: &mut List, p: Page) {
                 l.toggle(tr("Always show all pinned apps"), tr("Keeps every pinned app visible in Start instead of collapsing after two rows"), cfg.search.start_pins_expanded, |c| {
                     c.search.start_pins_expanded ^= true
                 });
-                l.toggle(
-                    tr("Always show all pinned apps"),
-                    tr("Keeps every pinned app visible in Start instead of collapsing after two rows"),
-                    cfg.search.start_pins_expanded,
-                    |c| c.search.start_pins_expanded ^= true,
-                );
             }
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
