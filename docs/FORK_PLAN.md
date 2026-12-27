@@ -27,7 +27,8 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 - `59a2ad1` — *Format key hook files and add Tech Stack badges to README*
 - `b6e7f77` — *Merge upstream Smooth v0.6.0 into WinDrift*: giữ ưu tiên toàn bộ tùy biến WinDrift (Start 25H2, Antigravity, Lock layout, Preview order, Jump List, Status menus, split-privilege `key_hook.rs` đồng bộ đủ cờ/phím v0.6.0, chỉ giữ 2 ngôn ngữ `en`/`vi` trên engine i18n/NLP/IME mới kèm tiếng Việt không dấu/viết tắt, bỏ Discord Smooth), tiếp nhận các tính năng/sửa lỗi v0.6.0 (ShowDesktop island, modeless Settings, Claude app limits, minimized Alt+Tab preview & căn giữa hàng cuối, Clipboard clear/row actions, Wi-Fi refresh, clickable media cover, live wallpaper input region, own events in pill, `SHA256SUMS` + attestation release workflow).
 - `51c7681` — *Update CHANGELOG.md for WinDrift 0.6.0 release*
-- *(commit tiếp theo)* — *Fix notification double-chime and add WinDrift-only notifications option*: khôi phục `NonRudeHWND`, thêm `notify::windows_silenced()` chống kêu trùng với Windows Toast, và thêm tùy chọn `alerts.only_windrift` dùng COM `IQuietHoursSettings` kèm backup/khôi phục an toàn qua `quiet.txt`.
+- `4a7f1d0` — *Fix notification double-chime and add WinDrift-only notifications option*: khôi phục `NonRudeHWND`, thêm `notify::windows_silenced()` chống kêu trùng với Windows Toast, và thêm tùy chọn `alerts.only_windrift` dùng COM `IQuietHoursSettings` kèm backup/khôi phục an toàn qua `quiet.txt`.
+- *(commit tiếp theo)* — *Fix missing and unclickable elevated tray icons*: adopt icon sống từ `NIM_MODIFY` khi Explorer xác nhận kèm fallback icon cửa sổ/`.exe`, đồng thời chuyển tiếp `BroadcastTaskbarCreated` và `TrayNotify` qua `key_hook.rs` để vượt UIPI với ứng dụng Administrator.
 
 > **Lưu ý git:** Repo local đã cấu hình remote `upstream` (`https://github.com/fursonek/smooth.git`). Khi cần kéo bản mới từ repo chính thức, chạy bước 2 ở [Mục 3](#3-quy-trình-so-sánh--merge-khi-bản-chính-thức-cập-nhật).
 
@@ -69,7 +70,8 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
    - Điều chỉnh `taskbar_style_eligible()` để không loại cửa sổ click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) khỏi taskbar/Alt+Tab.
    - Tránh chuyển cửa sổ lần nữa khi nhả phím `Alt` sau khi switcher đã đóng.
    - Sửa lỗi trùng lặp tray icon khi nhận `TaskbarCreated` lặp lại (cập nhật thay vì thêm mới).
-   - **File chính:** `crates/platform/src/keys.rs`, `crates/platform/src/tray.rs`, `crates/platform/src/util.rs`, `crates/platform/src/wins.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/input.rs`, `crates/shell/src/acts.rs`.
+   - Sửa lỗi thiếu & không click được tray icon của app Administrator / app mở trước WinDrift (như `TaskbarHero_AFK_Optimizer.exe`): adopt icon sống khi nhận `NIM_MODIFY` được Explorer xác nhận, trích xuất icon dự phòng từ cửa sổ hoặc `.exe` (`ExtractIconExW`), broadcast `TaskbarCreated` ở High integrity và chuyển tiếp click (`TrayNotify`) qua `key_hook.rs` để vượt UIPI.
+   - **File chính:** `crates/platform/src/key_hook.rs`, `crates/platform/src/keys.rs`, `crates/platform/src/tray.rs`, `crates/platform/src/util.rs`, `crates/platform/src/wins.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/input.rs`, `crates/shell/src/acts.rs`.
 
 6. **Alt+Tab Switcher**
    - Thêm spring `switcher_ring()` phản hồi nhanh, không overshoot.
@@ -118,6 +120,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
     - Đăng ký tác vụ Task Scheduler khóa chặt quyền (`WinDriftKeyHook`, `TASK_RUNLEVEL_HIGHEST`, chỉ `GRGX` cho SID người dùng hiện tại) để sau 1 lần cấp quyền UAC sẽ tự khởi chạy im lặng không hỏi lại.
     - Thêm tùy chọn `general.elevated_keys: bool` (mặc định `true`), công tắc **Work in administrator apps** cùng trạng thái/nút **Enable** (`Act::ElevateKeys`) trong **Settings → Shortcuts**.
     - Tách thông điệp `MainToHelper::SetSwitching(bool)` khỏi `SetFlags` để tránh ghi đè trạng thái `SWITCHING` khi đồng bộ cờ phím tắt với helper, đồng thời gọi `s.raise()` khi mở `What::Switcher` để Alt+Tab hiển thị phía trên cửa sổ quyền Administrator (`74c33fd`).
+    - Bổ sung `MainToHelper::BroadcastTaskbarCreated` và `MainToHelper::TrayNotify` để phát lại `TaskbarCreated` ở High integrity (lúc tray khởi động, lúc Explorer restart, và lúc helper vừa kết nối xong) và chuyển tiếp sự kiện click vào tray icon của ứng dụng quyền Administrator khi UIPI chặn `SendNotifyMessageW` từ Medium integrity.
     - **File chính:** `Cargo.toml`, `crates/core/src/config.rs`, `crates/core/src/lang/vi.txt`, `crates/platform/src/key_hook.rs` *(mới)*, `crates/platform/src/keys.rs`, `crates/platform/src/lib.rs`, `crates/platform/src/wins.rs`, `crates/shell/src/acts.rs`, `crates/shell/src/app.rs`, `crates/shell/src/clips.rs`, `crates/shell/src/input.rs`, `crates/shell/src/install.rs`, `crates/shell/src/jobs.rs`, `crates/shell/src/main.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/win.rs`.
 
 14. **Cấu hình, build & repo**

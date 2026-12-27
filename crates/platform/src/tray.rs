@@ -147,8 +147,33 @@ const MODIFY: u32 = 1;
 const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
+fn fallback_icon(w: isize) -> Option<Pixels> {
+    if let Some(p) = crate::wins::icon(w) {
+        return Some(p);
+    }
+    let path = crate::util::process_path(window_pid(w))?;
+    let (mut large, mut small) = (HICON::default(), HICON::default());
+    let n = unsafe { ExtractIconExW(&HSTRING::from(&path), 0, Some(&mut large), Some(&mut small), 1) };
+    let out = if n > 0 {
+        let pick = if !small.is_invalid() { small } else { large };
+        (!pick.is_invalid()).then(|| image::from_hicon(pick)).flatten().map(image::trim)
+    } else {
+        None
+    };
+    unsafe {
+        if !small.is_invalid() {
+            let _ = DestroyIcon(small);
+        }
+        if !large.is_invalid() {
+            let _ = DestroyIcon(large);
+        }
+    }
+    out
+}
+
 /// Apply a request. Returns whether the list changed, or `None` if there was no such icon.
-fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixels>, removed: impl FnOnce(Icon)) -> Option<bool> {
+/// When `adopt` is true, a `MODIFY` for an unknown icon that Explorer confirmed as alive is added.
+fn apply(list: &mut Vec<Icon>, r: &Request, adopt: bool, image: impl Fn(isize) -> Option<Pixels>, fallback: impl FnOnce(isize) -> Option<Pixels>, removed: impl FnOnce(Icon)) -> Option<bool> {
     let by_guid = r.flags & NIF_GUID.0 != 0 && r.guid != 0;
     let guid = if by_guid { r.guid } else { 0 };
     let at = list.iter().position(|i| i.matches(guid, r.hwnd, r.uid));
@@ -162,7 +187,7 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             false
         }),
         ADD | MODIFY => {
-            if r.what == MODIFY && at.is_none() {
+            if r.what == MODIFY && at.is_none() && !adopt {
                 return None;
             }
             let i = at.unwrap_or_else(|| {
@@ -176,17 +201,22 @@ fn apply(list: &mut Vec<Icon>, r: &Request, image: impl Fn(isize) -> Option<Pixe
             if r.hwnd != 0 {
                 (o.hwnd, o.uid) = (r.hwnd, r.uid);
             }
-            if r.flags & NIF_MESSAGE.0 != 0 {
+            if r.flags & NIF_MESSAGE.0 != 0 || (o.callback == 0 && r.callback != 0) {
                 o.callback = r.callback;
             }
             if r.flags & NIF_TIP.0 != 0 {
                 o.tip = r.tip.clone();
             }
-            if r.flags & NIF_ICON.0 != 0 {
+            if r.flags & NIF_ICON.0 != 0 || (o.image.is_none() && r.hicon != 0) {
                 if let Some(p) = image(r.hicon) {
                     if o.image.as_deref() != Some(&p) {
                         o.image = Some(p.into());
                     }
+                }
+            }
+            if o.image.is_none() && o.hwnd != 0 {
+                if let Some(p) = fallback(o.hwnd) {
+                    o.image = Some(p.into());
                 }
             }
             if r.flags & NIF_STATE.0 != 0 && r.mask & NIS_HIDDEN.0 != 0 {
@@ -422,16 +452,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let Some(r) = parse(bytes) else { return through };
                 let mut ok = through;
                 let mut events = vec![];
+                let adopt = through != LRESULT(0) && r.hwnd != 0 && IsWindow(Some(hwnd(r.hwnd))).as_bool();
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid)) {
+                    match apply(&mut host.icons, &r, adopt, |i| image::from_hicon(HICON(i as _)), fallback_icon, |i| host.restart.remember(&i, window_pid)) {
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                         }
-                        None => ok = LRESULT(0),
+                        None => ok = through,
                     }
                     if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
                         events.push((host.post.clone(), Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() }));
@@ -466,6 +497,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 });
                 if rebroadcast {
                     let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+                    let _ = crate::keys::broadcast_taskbar_created();
                 }
                 if let Some((p, i)) = dead {
                     p(Event::Icons(i));
@@ -489,6 +521,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             _ => DefWindowProcW(h, m, w, l),
         }
     }
+}
+
+/// Whether our `Shell_TrayWnd` host is currently running.
+pub fn active() -> bool {
+    WINDOW.load(Relaxed) != 0
 }
 
 /// Start collecting icons. Programs are asked to send theirs again.
@@ -516,6 +553,7 @@ pub fn start(post: Post<Event>) {
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        let _ = crate::keys::broadcast_taskbar_created();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             DispatchMessageW(&m);
@@ -561,7 +599,9 @@ pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
         let modern = i.version >= 4;
         let send = |msg: u32| {
             let (w, l) = if modern { (((y as u16 as usize) << 16) | x as u16 as usize, ((i.uid << 16) | msg) as isize) } else { (i.uid as usize, msg as isize) };
-            let _ = SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l));
+            if SendNotifyMessageW(hwnd(i.hwnd), i.callback, WPARAM(w), LPARAM(l)).is_err() {
+                let _ = crate::keys::tray_notify(i.hwnd, i.callback, w, l);
+            }
         };
         send(WM_MOUSEMOVE);
         match c {
@@ -620,13 +660,35 @@ mod tests {
     #[test]
     fn life_of_an_icon() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), false, |_| None, |_| None, drop);
         assert_eq!(go(&mut l, wire(MODIFY, 7, 5, "x")), None, "changing an unknown icon fails");
         assert_eq!(go(&mut l, wire(ADD, 7, 5, "Zażółć")), Some(true));
         assert_eq!((l[0].tip.as_str(), l[0].hwnd, l[0].callback), ("Zażółć", -256, 1234));
         assert_eq!(go(&mut l, wire(MODIFY, 7, 4, "Zażółć")), Some(false), "same tip, nothing to redraw");
         assert_eq!(go(&mut l, wire(DELETE, 7, 0, "")), Some(true));
         assert!(l.is_empty());
+    }
+    #[test]
+    fn adopts_existing_icon_on_modify_when_explorer_confirms_with_fallback_icon() {
+        let mut l = vec![];
+        let px = Pixels { w: 1, h: 1, bgra: vec![255; 4] };
+        let modify = parse(&wire(MODIFY, 1, NIF_TIP.0, "Taskbar Hero AFK")).unwrap();
+        assert_eq!(apply(&mut l, &modify, false, |_| None, |_| Some(px.clone()), drop), None);
+        assert!(l.is_empty());
+        assert_eq!(apply(&mut l, &modify, true, |_| None, |_| Some(px), drop), Some(true));
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].tip, "Taskbar Hero AFK");
+        assert_eq!(l[0].callback, 1234);
+        assert!(l[0].available());
+    }
+    #[test]
+    fn add_falls_back_to_process_icon_when_hicon_fails() {
+        let mut l = vec![];
+        let px = Pixels { w: 1, h: 1, bgra: vec![255; 4] };
+        let add = parse(&wire(ADD, 1, NIF_MESSAGE.0 | NIF_ICON.0 | NIF_TIP.0, "Elevated App")).unwrap();
+        assert_eq!(apply(&mut l, &add, false, |_| None, |_| Some(px), drop), Some(true));
+        assert_eq!(l.len(), 1);
+        assert!(l[0].available());
     }
     /// As Proton VPN does it: the window comes with the icon and is left out afterwards.
     #[test]
@@ -641,7 +703,7 @@ mod tests {
             b
         };
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), false, |_| None, |_| None, drop);
         assert_eq!(go(&mut l, named(ADD, 67296, NIS_HIDDEN.0)), Some(true));
         let key = l[0].pin_key.clone();
         assert_eq!(go(&mut l, named(MODIFY, 0, 0)), Some(true), "it comes out of hiding");
@@ -660,7 +722,7 @@ mod tests {
         delete.hwnd = 0;
         delete.guid = 123;
         // The old bar is gone, but we haven't had a timer tick yet.
-        assert_eq!(apply(&mut list, &delete, |_| None, |i| restart.remember(&i, owner)), Some(true));
+        assert_eq!(apply(&mut list, &delete, false, |_| None, |_| None, |i| restart.remember(&i, owner)), Some(true));
         assert!(list.is_empty());
         assert_eq!(restart.removed.len(), 1);
         assert!(restart.tick(0, true, &list, owner).is_empty());
@@ -716,7 +778,7 @@ mod tests {
     #[test]
     fn duplicate_add_on_taskbar_created_updates_without_duplicating() {
         let mut l = vec![];
-        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), |_| None, drop);
+        let go = |l: &mut Vec<Icon>, b: Vec<u8>| apply(l, &parse(&b).unwrap(), false, |_| None, |_| None, drop);
         assert_eq!(go(&mut l, wire(ADD, 1, NIF_MESSAGE.0 | NIF_TIP.0, "AutoClicker")), Some(true));
         assert_eq!(l.len(), 1);
         assert_eq!(go(&mut l, wire(ADD, 1, NIF_MESSAGE.0 | NIF_TIP.0, "AutoClicker v2")), Some(true));

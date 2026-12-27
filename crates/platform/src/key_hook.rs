@@ -37,7 +37,9 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetLastActivePopup, IsIconic, ShowWindowAsync, SW_HIDE, SW_MINIMIZE, SW_RESTORE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, GetLastActivePopup, GetWindowThreadProcessId, IsIconic, RegisterWindowMessageW, SendNotifyMessageW, ShowWindowAsync, HWND_BROADCAST, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
+};
 
 pub const TASK_NAME: &str = "WinDriftKeyHook";
 pub const FRAME: usize = 32;
@@ -64,6 +66,8 @@ pub enum MainToHelper {
     ShowDesktop,
     Shutdown,
     SetSwitching(bool),
+    BroadcastTaskbarCreated,
+    TrayNotify { hwnd: isize, msg: u32, wparam: usize, lparam: isize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -130,6 +134,14 @@ impl MainToHelper {
                 b[0] = 0x0A;
                 b[1] = on as u8;
             }
+            MainToHelper::BroadcastTaskbarCreated => b[0] = 0x0B,
+            MainToHelper::TrayNotify { hwnd, msg, wparam, lparam } => {
+                b[0] = 0x0C;
+                b[4..8].copy_from_slice(&msg.to_le_bytes());
+                b[8..16].copy_from_slice(&(hwnd as i64).to_le_bytes());
+                b[16..24].copy_from_slice(&(wparam as u64).to_le_bytes());
+                b[24..32].copy_from_slice(&(lparam as i64).to_le_bytes());
+            }
         }
         b
     }
@@ -159,6 +171,12 @@ impl MainToHelper {
             0x08 => Some(MainToHelper::ShowDesktop),
             0x09 => Some(MainToHelper::Shutdown),
             0x0A => Some(MainToHelper::SetSwitching(b[1] != 0)),
+            0x0B => Some(MainToHelper::BroadcastTaskbarCreated),
+            0x0C => {
+                let u32_at = |at: usize| -> Option<u32> { Some(u32::from_le_bytes(b[at..at + 4].try_into().ok()?)) };
+                let u64_at = |at: usize| -> Option<u64> { Some(u64::from_le_bytes(b[at..at + 8].try_into().ok()?)) };
+                Some(MainToHelper::TrayNotify { hwnd: i64_at(8)? as isize, msg: u32_at(4)?, wparam: u64_at(16)? as usize, lparam: i64_at(24)? as isize })
+            }
             _ => None,
         }
     }
@@ -856,6 +874,18 @@ pub fn run_helper(args: &[String]) {
             MainToHelper::Paste => keys::send_paste_local(),
             MainToHelper::ShowDesktop => keys::send_show_desktop_local(),
             MainToHelper::Shutdown => break,
+            MainToHelper::BroadcastTaskbarCreated => unsafe {
+                let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+            },
+            MainToHelper::TrayNotify { hwnd: h, msg, wparam, lparam } => unsafe {
+                let w = hwnd(h);
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(w, Some(&mut pid));
+                if pid != 0 {
+                    let _ = AllowSetForegroundWindow(pid);
+                }
+                let _ = SendNotifyMessageW(w, msg, WPARAM(wparam), LPARAM(lparam));
+            },
         }
     }
 
@@ -882,6 +912,8 @@ mod tests {
             MainToHelper::Shutdown,
             MainToHelper::SetSwitching(true),
             MainToHelper::SetSwitching(false),
+            MainToHelper::BroadcastTaskbarCreated,
+            MainToHelper::TrayNotify { hwnd: -0x1234_5678, msg: 0x0414, wparam: 0x0040_0080, lparam: 0x0001_0203 },
         ];
         for c in cmds {
             assert_eq!(MainToHelper::decode(&c.encode()), Some(c));

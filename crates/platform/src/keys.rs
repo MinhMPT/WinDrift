@@ -711,6 +711,9 @@ fn launch_bridge(post: Post<Key>, allow_uac: bool, status: Option<Post<bool>>) {
             let rect = [SWITCHER_RECT[0].load(Relaxed), SWITCHER_RECT[1].load(Relaxed), SWITCHER_RECT[2].load(Relaxed), SWITCHER_RECT[3].load(Relaxed)];
             send_helper(MainToHelper::SetSwitcherRect { open: true, rect });
         }
+        if crate::tray::active() {
+            send_helper(MainToHelper::BroadcastTaskbarCreated);
+        }
         if let Some(s) = status_ready.as_ref() {
             s(true);
         }
@@ -744,6 +747,16 @@ fn launch_bridge(post: Post<Key>, allow_uac: bool, status: Option<Post<bool>>) {
             *g = Some(HelperState { bridge, post, status });
         }
     }
+}
+
+/// Ask the elevated helper to broadcast `TaskbarCreated` at high integrity so admin tray apps re-register.
+pub fn broadcast_taskbar_created() -> bool {
+    send_helper(MainToHelper::BroadcastTaskbarCreated)
+}
+
+/// Ask the elevated helper to deliver a tray callback message to an admin window past UIPI.
+pub fn tray_notify(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> bool {
+    send_helper(MainToHelper::TrayNotify { hwnd, msg, wparam, lparam })
 }
 
 /// Install local hooks, and optionally start the elevated helper bridge for administrator windows.
