@@ -104,7 +104,7 @@ fn body_height(st: &State, area_w: f32) -> f32 {
             + if rec > 0 { 34.0 + rec.div_ceil(2) as f32 * 48.0 } else { 0.0 }
             + if apps.is_empty() { 0.0 } else { 34.0 + apps.len().div_ceil(COLS) as f32 * TILE };
     }
-    let shown_pins = if st.start_pins_expanded { pins.len() } else { pins.len().min(WIN11_PIN_COLLAPSED) };
+    let shown_pins = if st.cfg.search.start_pins_expanded { pins.len() } else { pins.len().min(WIN11_PIN_COLLAPSED) };
     let pin_rows = shown_pins.div_ceil(WIN11_COLS).max(1) as f32;
     let mut h = 36.0 + pin_rows * WIN11_TILE;
     if rec > 0 {
@@ -384,7 +384,7 @@ fn body_win11(ui: &mut Ui, mut a: Rect) {
     let pins = pinned(st);
     let mut phead = a.cut_top(36.0).inset(6.0, 0.0);
     if pins.len() > WIN11_PIN_COLLAPSED {
-        let (label, chev) = if st.start_pins_expanded { (tr("Show less"), g::UP) } else { (tr("Show all"), g::DOWN) };
+        let (label, chev) = if st.cfg.search.start_pins_expanded { (tr("Show less"), g::UP) } else { (tr("Show all"), g::DOWN) };
         let bw = ui.p.measure(label, 12.0, 600) + 34.0;
         let br = phead.cut_right(bw).center(bw, 26.0);
         let mut inner = br.inset(8.0, 0.0);
@@ -394,7 +394,7 @@ fn body_win11(ui: &mut Ui, mut a: Rect) {
     }
     ui.text(tr("Pinned"), phead, 13.5, 600, c.text);
 
-    let shown = if st.start_pins_expanded { &pins[..] } else { &pins[..pins.len().min(WIN11_PIN_COLLAPSED)] };
+    let shown = if st.cfg.search.start_pins_expanded { &pins[..] } else { &pins[..pins.len().min(WIN11_PIN_COLLAPSED)] };
     if shown.is_empty() {
         ui.text(tr("Right-click an app to pin it here"), a.cut_top(WIN11_TILE).inset(6.0, 0.0), 13.0, 400, c.faint);
     } else {
@@ -672,9 +672,9 @@ mod tests {
         let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
         let area_w = WIN11_W - 2.0 * WIN11_PAD;
         let h_collapsed = body_height(&st, area_w);
-        st.start_pins_expanded = true;
+        st.cfg.search.start_pins_expanded = true;
         assert!(body_height(&st, area_w) > h_collapsed);
-        st.start_pins_expanded = false;
+        st.cfg.search.start_pins_expanded = false;
 
         // Chrome footer: Power + Windows Settings, no Lock button.
         let (pw, ph) = size(&st, ctx);

@@ -28,7 +28,9 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 - `b6e7f77` — *Merge upstream Smooth v0.6.0 into WinDrift*: giữ ưu tiên toàn bộ tùy biến WinDrift (Start 25H2, Antigravity, Lock layout, Preview order, Jump List, Status menus, split-privilege `key_hook.rs` đồng bộ đủ cờ/phím v0.6.0, chỉ giữ 2 ngôn ngữ `en`/`vi` trên engine i18n/NLP/IME mới kèm tiếng Việt không dấu/viết tắt, bỏ Discord Smooth), tiếp nhận các tính năng/sửa lỗi v0.6.0 (ShowDesktop island, modeless Settings, Claude app limits, minimized Alt+Tab preview & căn giữa hàng cuối, Clipboard clear/row actions, Wi-Fi refresh, clickable media cover, live wallpaper input region, own events in pill, `SHA256SUMS` + attestation release workflow).
 - `51c7681` — *Update CHANGELOG.md for WinDrift 0.6.0 release*
 - `4a7f1d0` — *Fix notification double-chime and add WinDrift-only notifications option*: khôi phục `NonRudeHWND`, thêm `notify::windows_silenced()` chống kêu trùng với Windows Toast, và thêm tùy chọn `alerts.only_windrift` dùng COM `IQuietHoursSettings` kèm backup/khôi phục an toàn qua `quiet.txt`.
-- *(commit tiếp theo)* — *Fix missing and unclickable elevated tray icons*: adopt icon sống từ `NIM_MODIFY` khi Explorer xác nhận kèm fallback icon cửa sổ/`.exe`, đồng thời chuyển tiếp `BroadcastTaskbarCreated` và `TrayNotify` qua `key_hook.rs` để vượt UIPI với ứng dụng Administrator.
+- `f7260db` — *Fix missing and unclickable elevated tray icons*: adopt icon sống từ `NIM_MODIFY` khi Explorer xác nhận kèm fallback icon cửa sổ/`.exe`, đồng thời chuyển tiếp `BroadcastTaskbarCreated` và `TrayNotify` qua `key_hook.rs` để vượt UIPI với ứng dụng Administrator.
+- `9e1b0e6` — *Detach launched apps, persist tray icons, and add SignPath release signing*: tách tiến trình con sang `explorer.exe` qua COM `IShellWindows` → `IShellDispatch2::ShellExecute` (`util.rs`), lưu/khôi phục snapshot tray icon nguyên tử tại `tray_cache.bin` (`tray.rs`), và thêm bước ký SignPath Foundation có điều kiện trong `.github/workflows/release.yml` kèm Code Signing Policy (`SECURITY.md`, `README.md`).
+- *(commit tiếp theo)* — *Fix TaskbarCreated deadlock on startup and persist Start pinned apps expansion*: đổi broadcast `TaskbarCreated` sang `EnumWindows` + `PostMessageW` (helper chỉ gửi cho cửa sổ Administrator, bỏ qua icon đã khôi phục từ `tray_cache.bin`) và bỏ `SendMessageTimeoutW(WM_GETICON)` đồng bộ trong `fallback_icon` để hết treo `ctdozlite.exe`; lưu bền vững `search.start_pins_expanded` vào `config.toml` và đồng bộ giữa nút `Show all / Show less` trong Start menu với công tắc trong Settings → Start (bố cục Windows 11).
 
 > **Lưu ý git:** Repo local đã cấu hình remote `upstream` (`https://github.com/fursonek/smooth.git`). Khi cần kéo bản mới từ repo chính thức, chạy bước 2 ở [Mục 3](#3-quy-trình-so-sánh--merge-khi-bản-chính-thức-cập-nhật).
 
@@ -44,6 +46,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
    - Thêm xếp hạng ứng dụng theo **frecency** (`AppUsage`, bán rã 7 ngày).
    - Cập nhật giao diện `Start`, thêm tùy chọn layout / All apps và menu 3 chế độ xem (`Category`, `Grid`, `List`).
    - Tách thẻ **Category / thư mục con** nổi thành lớp `Modal` riêng trên DirectComposition (giữ nguyên nền Start và vị trí cuộn phía sau dưới scrim mờ), thêm spring `category_open()` / `category_close()` không overshoot phóng/thu mượt từ vị trí thẻ vừa bấm (`start_origin`), cross-fade + zoom nhẹ khi vào/ra thư mục con và khi đổi `View: Category / Grid / List`, tôn trọng chế độ giảm chuyển động / Calm của Windows, kèm hỗ trợ accessibility (`ModalChrome`, `ModalBody`, `ModalScrim`).
+   - Lưu bền vững `search.start_pins_expanded` vào `config.toml` (mặc định `false`), đồng bộ giữa nút `Show all / Show less` trong Start menu và công tắc **Always show all pinned apps** trong **Settings → Start and search** (chỉ hiện ở bố cục Windows 11).
    - **File chính:** `crates/core/src/start.rs` *(mới)*, `crates/core/src/lib.rs`, `crates/core/src/store.rs`, `crates/motion/src/lib.rs`, `crates/platform/src/apps.rs`, `crates/shell/src/surface.rs`, `crates/shell/src/ui.rs`, `crates/shell/src/uia.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/mod.rs`, `crates/shell/src/views/start.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/search.rs`.
 
 2. **Tích hợp hạn mức AI Antigravity**
@@ -71,6 +74,9 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
    - Tránh chuyển cửa sổ lần nữa khi nhả phím `Alt` sau khi switcher đã đóng.
    - Sửa lỗi trùng lặp tray icon khi nhận `TaskbarCreated` lặp lại (cập nhật thay vì thêm mới).
    - Sửa lỗi thiếu & không click được tray icon của app Administrator / app mở trước WinDrift (như `TaskbarHero_AFK_Optimizer.exe`): adopt icon sống khi nhận `NIM_MODIFY` được Explorer xác nhận, trích xuất icon dự phòng từ cửa sổ hoặc `.exe` (`ExtractIconExW`), broadcast `TaskbarCreated` ở High integrity và chuyển tiếp click (`TrayNotify`) qua `key_hook.rs` để vượt UIPI.
+   - Tách tiến trình con sang `explorer.exe`: `util::run` (cả `admin = true`/`false`) và `util::edit` ủy quyền qua COM `IShellWindows` → `IShellDispatch2::ShellExecute`, tự fallback về `ShellExecuteW` khi Explorer không chạy hoặc COM lỗi — tránh app con nằm lồng trong process tree của WinDrift.
+   - Bảo toàn tray icon qua các lần tắt/bật lại WinDrift: lưu snapshot vào `%LOCALAPPDATA%\WinDrift\tray_cache.bin` (`store::write_atomic`, flush debounce theo `WM_TIMER` và đồng bộ khi `WM_DESTROY`); khi `tray::start()` khởi động sẽ xác thực `IsWindow(hwnd)` + `PID` + `exe` (loại bỏ PID chính WinDrift), khử trùng lặp rồi phát `Event::Icons` ngay trước `TaskbarCreated` để giữ cả icon của app không tự đăng ký lại (như `ctdozlite.exe`).
+   - Chống deadlock `Not Responding` khi khởi động WinDrift với app Rust/GUI (như `ctdozlite.exe`): thay `SendNotifyMessageW(HWND_BROADCAST, TaskbarCreated)` bằng `EnumWindows` + `PostMessageW` (bỏ qua icon đã khôi phục từ cache và tránh bắn trùng — helper `key_hook.rs` chỉ gửi tới cửa sổ Administrator), và bỏ `SendMessageTimeoutW(WM_GETICON)` đồng bộ bên trong `WM_COPYDATA` (`fallback_icon` chỉ đọc `GetClassLongPtrW` + `ExtractIconExW`).
    - **File chính:** `crates/platform/src/key_hook.rs`, `crates/platform/src/keys.rs`, `crates/platform/src/tray.rs`, `crates/platform/src/util.rs`, `crates/platform/src/wins.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/input.rs`, `crates/shell/src/acts.rs`.
 
 6. **Alt+Tab Switcher**
@@ -125,13 +131,14 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 
 14. **Cấu hình, build & repo**
     - Bổ sung Windows feature cần thiết trong `Cargo.toml`, bỏ qua `/graphify-out/` trong `.gitignore`, cập nhật CI/release workflows cho tên binary `windrift.exe`.
-    - **File chính:** `Cargo.toml`, `.gitignore`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`.
+    - Tích hợp ký số **SignPath Foundation** có điều kiện trong `.github/workflows/release.yml` (tự chạy khi `vars.SIGNPATH_ORGANIZATION_ID` được cấu hình, tính `SHA256SUMS.txt` và `actions/attest@v4` **sau khi ký**), thêm chính sách bảo mật & Code Signing Policy tại `SECURITY.md` *(mới)* và mục **Code Signing** trong `README.md`.
+    - **File chính:** `Cargo.toml`, `.gitignore`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `SECURITY.md` *(mới)*, `README.md`.
 
 ### Danh sách đầy đủ file thay đổi
 
 | Crate / Khu vực | File | Mức độ conflict dự kiến |
 |---|---|---|
-| Repo & CI | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md` | Trung bình ở `Cargo.toml`, `README.md` |
+| Repo & CI | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md`, `SECURITY.md` *(mới)* | Trung bình ở `Cargo.toml`, `README.md` |
 | `smooth-compose` | `painter.rs` | Thấp |
 | `smooth-core` | `config.rs`, `lang/vi.txt`, `i18n.rs` *(đã xóa `pl.txt` và 14 ngôn ngữ khác)* | **Cao** |
 | `smooth-core` | `codes.rs`, `edit.rs`, `lib.rs`, `quickadd.rs`, `release.rs`, `search.rs`, `start.rs` *(mới)*, `stash.rs`, `store.rs`, `toast.rs`, `usage.rs`, `tests/garbage.rs` | Trung bình (trừ `start.rs`) |

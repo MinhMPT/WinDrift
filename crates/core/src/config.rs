@@ -324,6 +324,8 @@ pub struct SearchCfg {
     pub all_apps: bool,
     pub start_style: StartStyle,
     pub apps_view: StartAppsView,
+    /// Keep every pinned app visible in Windows 11 Start instead of collapsing after two rows.
+    pub start_pins_expanded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -458,7 +460,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: false, all_apps: true, start_style: StartStyle::Smooth, apps_view: StartAppsView::Category }
+        Self { engine: Engine::Google, files: true, recent: false, all_apps: true, start_style: StartStyle::Smooth, apps_view: StartAppsView::Category, start_pins_expanded: false }
     }
 }
 impl Default for Alerts {
@@ -682,6 +684,8 @@ mod tests {
         assert_eq!(c.bar.hover_speed, HoverSpeed::Windows);
         assert_eq!(c.search.start_style, StartStyle::Smooth);
         assert_eq!(c.search.apps_view, StartAppsView::Category);
+        assert!(!c.search.start_pins_expanded);
+        assert!(Config::parse("[search]\nstart_pins_expanded = true\n").search.start_pins_expanded);
         assert!(c.ai.antigravity_enabled());
         assert_eq!(c.ai.antigravity_display, AntigravityDisplay::Separate);
 
@@ -705,6 +709,7 @@ mod tests {
 
         c.bar.lock_layout = true;
         c.bar.preview_order = PreviewOrder::Opened;
+        c.search.start_pins_expanded = true;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert_eq!(saved, c);
     }

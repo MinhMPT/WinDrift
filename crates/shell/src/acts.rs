@@ -87,10 +87,7 @@ impl App {
                 }
                 self.set(|c| c.bar.start_pins = Some(v));
             }
-            Act::StartPinsExpand => {
-                self.st.start_pins_expanded ^= true;
-                self.dirty |= topic::VIEW;
-            }
+            Act::StartPinsExpand => self.set(|c| c.search.start_pins_expanded ^= true),
             Act::StartCategory(cat) => {
                 if cat.is_some() && self.st.start_category.is_none() && self.st.start_folder.is_none() {
                     self.st.start_origin =

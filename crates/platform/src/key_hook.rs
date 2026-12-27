@@ -38,7 +38,8 @@ use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AllowSetForegroundWindow, GetLastActivePopup, GetWindowThreadProcessId, IsIconic, RegisterWindowMessageW, SendNotifyMessageW, ShowWindowAsync, HWND_BROADCAST, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
+    AllowSetForegroundWindow, EnumWindows, GetLastActivePopup, GetWindowThreadProcessId, IsIconic, PostMessageW, RegisterWindowMessageW, SendNotifyMessageW, ShowWindowAsync, SW_HIDE, SW_MINIMIZE,
+    SW_RESTORE,
 };
 
 pub const TASK_NAME: &str = "WinDriftKeyHook";
@@ -751,6 +752,34 @@ pub fn spawn_bridge(
     Some(Bridge { cmd_tx, cancel_ev: cancel_raw, closed })
 }
 
+fn broadcast_taskbar_created_elevated(server_pid: u32) {
+    unsafe extern "system" fn collect(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    if msg == 0 {
+        return;
+    }
+    let mut windows: Vec<HWND> = Vec::with_capacity(256);
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut _ as isize));
+    }
+    let self_pid = std::process::id();
+    let mut elevated_cache = std::collections::HashMap::<u32, bool>::new();
+    for w in windows {
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
+        if pid == 0 || pid == self_pid || pid == server_pid {
+            continue;
+        }
+        let is_elevated = *elevated_cache.entry(pid).or_insert_with(|| crate::wins::elevated(pid));
+        if is_elevated {
+            let _ = unsafe { PostMessageW(Some(w), msg, WPARAM(0), LPARAM(0)) };
+        }
+    }
+}
+
 /// Entrypoint for `windrift.exe --key-hook [--register-task] [--pipe <base>]`.
 pub fn run_helper(args: &[String]) {
     let mut register = false;
@@ -874,9 +903,7 @@ pub fn run_helper(args: &[String]) {
             MainToHelper::Paste => keys::send_paste_local(),
             MainToHelper::ShowDesktop => keys::send_show_desktop_local(),
             MainToHelper::Shutdown => break,
-            MainToHelper::BroadcastTaskbarCreated => unsafe {
-                let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
-            },
+            MainToHelper::BroadcastTaskbarCreated => broadcast_taskbar_created_elevated(server_pid),
             MainToHelper::TrayNotify { hwnd: h, msg, wparam, lparam } => unsafe {
                 let w = hwnd(h);
                 let mut pid = 0u32;

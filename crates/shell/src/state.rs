@@ -440,7 +440,6 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
-    pub start_pins_expanded: bool,
     pub start_category: Option<smooth_core::start::Category>,
     pub start_folder: Option<String>,
     /// Page-local rect of the card that opened the floating Start category/folder modal.
@@ -532,7 +531,6 @@ impl State {
             tab: Tab::default(),
             day: Date::of(now),
             month: false,
-            start_pins_expanded: false,
             start_category: None,
             start_folder: None,
             start_origin: None,

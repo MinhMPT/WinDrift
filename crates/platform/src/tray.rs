@@ -148,8 +148,14 @@ const DELETE: u32 = 2;
 const SETVERSION: u32 = 4;
 
 fn fallback_icon(w: isize) -> Option<Pixels> {
-    if let Some(p) = crate::wins::icon(w) {
-        return Some(p);
+    // Avoid synchronous WM_GETICON inside WM_COPYDATA (it can re-enter the caller's UI thread).
+    let target = hwnd(w);
+    let class_icon = [GCLP_HICONSM, GCLP_HICON].into_iter().find_map(|idx| {
+        let raw = unsafe { GetClassLongPtrW(target, idx) };
+        (raw != 0).then(|| image::from_hicon(HICON(raw as _))).flatten().map(image::trim)
+    });
+    if class_icon.is_some() {
+        return class_icon;
     }
     let path = crate::util::process_path(window_pid(w))?;
     let (mut large, mut small) = (HICON::default(), HICON::default());
@@ -695,6 +701,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     first = FindWindowW(w!("Shell_TrayWnd"), None).ok();
                 }
                 let mut rebroadcast = false;
+                let mut known_hwnds = vec![];
                 let mut ask = vec![];
                 let mut snapshot = None;
                 let dead = HOST.with_borrow_mut(|host| {
@@ -706,6 +713,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                     let n = host.icons.len();
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
+                    if rebroadcast {
+                        known_hwnds = host.icons.iter().map(|i| i.hwnd).collect();
+                    }
                     let dropped = n != host.icons.len();
                     if dropped {
                         host.dirty = true;
@@ -721,7 +731,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     save_cache(&icons);
                 }
                 if rebroadcast {
-                    let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+                    broadcast_taskbar_created_local(&known_hwnds);
                     let _ = crate::keys::broadcast_taskbar_created();
                 }
                 if let Some((p, i)) = dead {
@@ -752,6 +762,42 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+fn should_post_taskbar_created(h: isize, pid: u32, self_pid: u32, self_elevated: bool, target_elevated: bool, skip_hwnds: &[isize]) -> bool {
+    pid != 0 && pid != self_pid && !skip_hwnds.contains(&h) && (self_elevated || !target_elevated)
+}
+
+/// Queue `TaskbarCreated` via `PostMessageW` (non-reentrant) instead of `SendNotifyMessageW(HWND_BROADCAST)`
+/// so Rust GUI/tray apps cannot deadlock inside `WndProc`, and skip elevated windows when not elevated
+/// (handled separately by the elevated helper) as well as HWNDs already restored from cache.
+fn broadcast_taskbar_created_local(skip_hwnds: &[isize]) {
+    unsafe extern "system" fn collect(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        true.into()
+    }
+    let msg = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    if msg == 0 {
+        return;
+    }
+    let mut windows: Vec<HWND> = Vec::with_capacity(256);
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&mut windows as *mut _ as isize));
+    }
+    let self_pid = std::process::id();
+    let self_elevated = crate::wins::elevated(self_pid);
+    let mut elevated_cache = std::collections::HashMap::<u32, bool>::new();
+    for w in windows {
+        let h = id(w);
+        let pid = window_pid(h);
+        if pid == 0 || pid == self_pid || skip_hwnds.contains(&h) {
+            continue;
+        }
+        let target_elevated = *elevated_cache.entry(pid).or_insert_with(|| crate::wins::elevated(pid));
+        if should_post_taskbar_created(h, pid, self_pid, self_elevated, target_elevated, skip_hwnds) {
+            let _ = unsafe { PostMessageW(Some(w), msg, WPARAM(0), LPARAM(0)) };
+        }
+    }
+}
+
 /// Whether our `Shell_TrayWnd` host is currently running.
 pub fn active() -> bool {
     WINDOW.load(Relaxed) != 0
@@ -767,6 +813,7 @@ pub fn start(post: Post<Event>) {
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
         let restored = load_cache();
+        let known_hwnds: Vec<isize> = restored.iter().map(|i| i.hwnd).collect();
         HOST.set(Some(Host { icons: restored.clone(), post: post.clone(), explorer_hwnd: explorer().map_or(0, id), restart: Restart::default(), dirty: false }));
         if !restored.is_empty() {
             post(Event::Icons(restored));
@@ -785,7 +832,7 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        broadcast_taskbar_created_local(&known_hwnds);
         let _ = crate::keys::broadcast_taskbar_created();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -1129,5 +1176,15 @@ mod tests {
         assert_eq!(apply(&mut restored, &parse(&b).unwrap(), false, |_| None, |_| None, drop), Some(true));
         assert_eq!(restored.len(), 2);
         assert_eq!(restored[0].tip, "ctdozlite updated");
+    }
+    #[test]
+    fn taskbar_created_filter_skips_cached_self_and_elevated_when_unelevated() {
+        let skip = [100isize, 200];
+        assert!(!should_post_taskbar_created(300, 0, 99, false, false, &skip), "zero pid");
+        assert!(!should_post_taskbar_created(300, 99, 99, false, false, &skip), "self pid");
+        assert!(!should_post_taskbar_created(100, 42, 99, false, false, &skip), "already cached");
+        assert!(!should_post_taskbar_created(300, 50, 99, false, true, &skip), "elevated target from medium main");
+        assert!(should_post_taskbar_created(300, 50, 99, true, true, &skip), "elevated target from elevated process");
+        assert!(should_post_taskbar_created(300, 42, 99, false, false, &skip), "normal unknown app");
     }
 }
