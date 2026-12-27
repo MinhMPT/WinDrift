@@ -20,6 +20,8 @@ const COMPACT_ROW: f32 = 28.0;
 const GAP: f32 = 9.0;
 /// Marks a line that only says something.
 const QUESTION: char = ' ';
+/// Leaves the place of the icon empty.
+const NONE: char = '\0';
 
 fn row_height(count: usize) -> f32 {
     if count > 10 {
@@ -159,6 +161,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::HOME, tr("Desktop"), Act::ShowDesktop),
             ]
         }
+        Menu::Language => {
+            let now = st.cfg.general.language.as_str();
+            let line = |code: &str, label: &str| {
+                let chosen = code.to_string();
+                let act = Act::Set(std::rc::Rc::new(move |c: &mut smooth_core::config::Config| c.general.language = chosen.clone()));
+                i(if now == code { g::CHECK } else { NONE }, label, act)
+            };
+            let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
+            v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
+            v
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),
@@ -262,7 +275,10 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
             q.cut_right(6.0);
         }
         let col = if i.bad { c.bad } else { c.text };
-        ui.p.icon(i.glyph, q.cut_left(16.0), 14.0, if i.bad { c.bad } else { c.dim });
+        let place = q.cut_left(16.0);
+        if i.glyph != NONE {
+            ui.p.icon(i.glyph, place, 14.0, if i.bad { c.bad } else { c.dim });
+        }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
     }
@@ -273,7 +289,7 @@ mod tests {
     use super::*;
     #[test]
     fn winx_menu_has_all_17_windows_11_items_in_three_groups() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         let list = items(&st, 0, &Menu::WinX);
         assert_eq!(list.iter().filter(|x| x.is_some()).count(), 17);
@@ -291,7 +307,7 @@ mod tests {
 
     #[test]
     fn start_view_menu_has_three_selectable_modes() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         let list = items(&st, 0, &Menu::StartView);
         assert_eq!(list.len(), 3);
@@ -303,7 +319,7 @@ mod tests {
 
     #[test]
     fn bar_menu_toggles_lock_dock_layout() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let unlocked = items(&st, 0, &Menu::Bar);
         let row = unlocked.iter().flatten().find(|x| x.label == "Lock dock layout").expect("Lock dock layout missing in Menu::Bar");
@@ -317,7 +333,7 @@ mod tests {
 
     #[test]
     fn status_icon_menus_and_jump_list_items() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         assert!(items(&st, 0, &Menu::StatusBattery).iter().flatten().any(|x| matches!(&x.act, Act::Url(u) if u == "ms-settings:powersleep")));
         assert!(items(&st, 0, &Menu::StatusNetwork).iter().flatten().any(|x| matches!(&x.act, Act::Url(u) if u == "ms-settings:network-status")));

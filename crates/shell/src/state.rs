@@ -3,7 +3,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
-use smooth_core::date::Date;
+use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
@@ -70,6 +70,8 @@ pub enum Menu {
     /// Windows + X power-user menu on Start button right-click.
     WinX,
     Power,
+    /// The languages to choose from.
+    Language,
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -148,6 +150,14 @@ pub enum Session {
 /// A change to the settings.
 pub type Change = Rc<dyn Fn(&mut Config)>;
 
+/// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Claude {
+    Off,
+    App,
+    Code,
+}
+
 /// What happens when something is clicked.
 #[derive(Clone)]
 pub enum Act {
@@ -174,6 +184,7 @@ pub enum Act {
     EndTask(String),
     EndProcess(u32),
     Window(isize),
+    ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
     Timer(i64),
@@ -207,9 +218,9 @@ pub enum Act {
     Result(usize),
     Session(Session),
     RunDialog,
-    ShowDesktop,
     LaunchCommand(String, String, bool),
     Wifi(bool),
+    RefreshWifi,
     Bluetooth(bool),
     Connect(String, bool),
     Disconnect,
@@ -229,7 +240,7 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
-    ClaudeSetup,
+    Claude(Claude),
     /// Ask for a new version now.
     LookForUpdate,
     Update,
@@ -345,7 +356,8 @@ pub enum Pill {
     Code,
     Timer,
     Media,
-    Next(usize),
+    /// When it starts, and its title.
+    Next(i64, String),
     Idle,
 }
 
@@ -653,8 +665,8 @@ impl State {
             Pill::Idle
         } else if self.cfg.bar.pill_media && self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some(i) = self.next_event() {
-            Pill::Next(i)
+        } else if let Some((start, title)) = self.next_event() {
+            Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.cfg.bar.pill_media && self.track.is_some() {
@@ -681,9 +693,12 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// An event starting within the hour.
-    fn next_event(&self) -> Option<usize> {
-        self.events.iter().position(|e| !e.all_day && e.start >= self.now - 300 && e.start <= self.now + 3600)
+    /// The first event starting within the hour, own ones included.
+    fn next_event(&self) -> Option<(i64, &str)> {
+        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
+        // Without a time they are kept at midnight.
+        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
+        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
     pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
@@ -708,7 +723,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
             st.wins.push(os::wins::Win { hwnd, title: "x".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: false, monitor });
@@ -731,7 +746,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
         for day in [d, d.add(1)] {
@@ -740,11 +755,10 @@ mod tests {
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }
-
     #[test]
     fn pill_modes_and_media_toggle() {
         use smooth_core::config::PillMode;
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None });
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.track = Some(os::media::Track {
             title: "Song".into(),
             artist: "Artist".into(),
@@ -776,7 +790,7 @@ mod tests {
 
     #[test]
     fn preview_order_keeps_opened_sequence_across_focus_changes() {
-        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Config::default(), look);
         let mk = |h: isize| os::wins::Win { hwnd: h, title: format!("W{h}"), aumid: "app".into(), exe: String::new(), pid: 1, minimized: false, monitor: 1 };
         st.wins = vec![mk(10), mk(20)];
@@ -795,5 +809,20 @@ mod tests {
         st.owner.insert(30, "app".into());
         st.sync_opened();
         assert_eq!(ids(&st), vec![10, 20, 30]);
+    }
+    #[test]
+    fn the_pill_shows_events_of_your_own() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let d = Date::new(2026, 12, 24);
+        let own = |title: &str, start| OwnEvent { title: title.into(), start };
+        st.now = d.at(14 * 60 + 30);
+        st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
+        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
+        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
+        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        // One without a time is kept at midnight, and does not start then.
+        st.now = d.at(23 * 60 + 30);
+        st.own = vec![own("Birthday", d.add(1).at(0))];
+        assert_eq!(st.next_event(), None);
     }
 }

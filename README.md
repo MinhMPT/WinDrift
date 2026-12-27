@@ -13,7 +13,7 @@
 
 WinDrift replaces the taskbar, the Start menu, Alt+Tab, and quick settings with a single native program written in Rust and rendered directly by Windows' compositor. No browser engine, no background service, no account.
 
-> **State: 0.5, early.** It is careful with your taskbar, but expect rough edges. `windrift --try` starts it alongside the normal Windows taskbar and changes nothing.
+> **State: 0.6, early.** It is careful with your taskbar, but expect rough edges. `windrift --try` starts it alongside the normal Windows taskbar and changes nothing.
 
 ## Tech Stack
 
@@ -28,7 +28,7 @@ WinDrift replaces the taskbar, the Start menu, Alt+Tab, and quick settings with 
 ## Features
 
 ### Floating Glass Bar & Islands
-- **Modular islands:** Apps, Status (clock, weather, network, volume, battery with hover tooltips), Pill, Disks (free space or live activity), Memory, CPU, Network, AI plan limits, GitHub activity, Screen time, Wallpaper, and Pinned tray icons.
+- **Modular islands:** Apps, Status (clock, weather, network, volume, battery with hover tooltips), Pill, Disks (free space or live activity), Memory, CPU, Network, AI plan limits, GitHub activity, Screen time, Wallpaper, Pinned tray icons, and an optional **Show desktop** corner button.
 - **Layout control:** Drag islands directly on the bar, reorder with arrows or layout presets in *Settings → Bar*, and toggle **Lock dock layout** to prevent accidental island reordering while keeping app icon reordering and window previews working.
 - **Multi-monitor & auto-hide:** Display on every screen or the main monitor only, choose whether each bar shows all open apps or only apps on that screen, place at the top or bottom, and auto-hide always or only when a window reaches it.
 - **App previews & taskbar behavior:** Adjustable app icon size (16–32 px), magnification under the pointer, multi-window indicator bars (up to 3), hover window previews with configurable hover speed and **Preview window order** (*Recent* or *Opened*), inline playback controls for media players, drag previews across screens (or press `Esc` to cancel), and optional middle-click to close an app.
@@ -66,13 +66,13 @@ WinDrift replaces the taskbar, the Start menu, Alt+Tab, and quick settings with 
 - Built-in local sources:
   - **Antigravity:** auto-detects installed surfaces and reads `agy usage --json` (cached), with *Two cards* / *One card* layout and optional custom `agy.exe` or exported JSON path.
   - **T3 Code:** reads all accounts configured in T3 Code.
-  - **Claude Code:** connects via `--claude-statusline` (no login required).
+  - **Claude app & Claude Code:** reads limits from the Claude desktop app or connects via `--claude-statusline` (no login required).
   - **Codex:** reads local usage data written by Codex.
   - **Custom sources:** local JSON files or `https://` endpoints ([schema below](#custom-ai-limits)).
 - **Agents:** Optional T3 Code agent notifications in the pill when an agent finishes, asks a question, or needs permission.
 
 ### Quick Settings (`Win+A`)
-- Wi-Fi, Bluetooth, sound output switcher, per-app volume mixer, brightness (including HDR and external monitors) and volume sliders with live `%` readout, power mode, color picker, night light, cast, accessibility, and background notification-area (tray) icons.
+- Wi-Fi (with manual refresh), Bluetooth, sound output switcher, per-app volume mixer, brightness (including HDR and external monitors) and volume sliders with live `%` readout, power mode, color picker, night light, cast, accessibility, and background notification-area (tray) icons.
 - Pin frequently used tray icons directly to the bar via *Pin icons* in quick settings or *Settings → Bar → Tray icons*.
 
 ![Light theme: weather, home panel, and Start](docs/images/light.jpg)
@@ -87,11 +87,13 @@ WinDrift replaces the taskbar, the Start menu, Alt+Tab, and quick settings with 
 
 | Keys | Action |
 |---|---|
-| <kbd>Win</kbd> | Open Start and search |
+| <kbd>Win</kbd> or <kbd>Ctrl</kbd>+<kbd>Esc</kbd> | Open Start and search |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Open or switch to that app on the bar (with <kbd>Shift</kbd> for a new window) |
 | <kbd>Win</kbd>+<kbd>A</kbd> | Quick settings |
+| <kbd>Win</kbd>+<kbd>N</kbd> | Notifications in the home panel |
 | <kbd>Win</kbd>+<kbd>B</kbd> | Focus the first tray icon in quick settings (arrows to move, <kbd>Shift</kbd>+<kbd>F10</kbd> or Menu key for its menu) |
 | <kbd>Win</kbd>+<kbd>V</kbd> | Clipboard history (<kbd>Ctrl</kbd>+<kbd>Enter</kbd> copy only, <kbd>Ctrl</kbd>+<kbd>P</kbd> pin, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> filter) |
+| <kbd>Win</kbd>+<kbd>Ctrl</kbd>+<kbd>V</kbd> | Volume of each app and audio output |
 | <kbd>Win</kbd>+<kbd>X</kbd> | Power user menu (17 Windows 11 items) |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | Live window switcher (type to filter, <kbd>Del</kbd> to close, click outside to cancel) |
 | Middle-click an app | New window by default, or close all its windows when enabled in *Settings → Bar* |
@@ -106,7 +108,7 @@ Replacing part of the shell must never leave you without a taskbar:
 
 - The previous taskbar state is recorded **before** it is hidden.
 - A tiny guard process watches the main process. If WinDrift quits, crashes, or is force-killed (even with its process tree), the guard restores the Windows taskbar immediately. After a crash, it also restarts WinDrift unless it had been running for less than a minute.
-- No system files are touched, nothing is injected into other processes, and no administrator privileges are required.
+- No system files are touched, nothing is injected into other processes, and no administrator privileges are required for the main shell (optional split-privilege key hook helper enables shortcuts over administrator windows).
 - Emergency recovery: `windrift --restore`.
 
 ## Building & Running
@@ -137,7 +139,7 @@ windrift.exe --restore    bring the Windows taskbar back
 windrift.exe --version    print version
 ```
 
-Settings, notes, clipboard history, and screen time live in `%LOCALAPPDATA%\WinDrift` (override with `WINDRIFT_HOME`); `config.toml` can also be edited directly.
+Settings, notes, clipboard history, and screen time live in `%LOCALAPPDATA%\WinDrift` (override with `WINDRIFT_HOME`); `config.toml` can also be edited directly. Uninstalling cleans up helper tasks, backups, and temporary update files.
 
 ## Privacy
 
@@ -151,7 +153,7 @@ There is no telemetry and no account. Automatic update checks are disabled by de
 | Calendars | Private `.ics` URLs you add |
 | Custom AI limits | `https://` URLs you add, if any |
 
-One-time login codes are detected locally from Windows notifications. Clipboard history (including images) is stored only on your PC, skips content marked private by password managers, and can be turned off in *Settings → Privacy*. AI plan limits read local files/CLI outputs only.
+One-time login codes are detected locally from Windows notifications and are never written to disk unless pinned. Clipboard history (including images) is stored only on your PC, skips content marked private by password managers, and can be turned off in *Settings → Privacy*. Notifications are only read while the home panel, the pill, login codes, or notification sound need them. AI plan limits read local files/CLI outputs only.
 
 ## Custom AI Limits
 

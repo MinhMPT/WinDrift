@@ -23,6 +23,13 @@ fn grid(n: usize, ctx: Ctx) -> (usize, f32, f32) {
     (cols, most, most / 1.6 + HEAD)
 }
 
+/// Column and row of the `i`th of `n` windows. A last row that is not full stands in the middle.
+fn cell(i: usize, n: usize, cols: usize) -> (f32, f32) {
+    let row = i / cols;
+    let free = cols - (n - row * cols).min(cols);
+    ((i % cols) as f32 + free as f32 / 2.0, row as f32)
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let n = st.switch.len();
     let filter = if st.draft(Field::Filter).is_empty() { 0.0 } else { 40.0 };
@@ -50,7 +57,8 @@ pub fn draw(ui: &mut Ui) {
     for (i, hwnd) in st.switch.iter().enumerate() {
         let Some(win) = st.wins.iter().find(|x| x.hwnd == *hwnd) else { continue };
         let id = st.owner.get(hwnd).cloned().unwrap_or_default();
-        let r = rect(left + (i % cols) as f32 * w, a.y + (i / cols) as f32 * h, w, h).inset(4.0, 4.0);
+        let (x, y) = cell(i, st.switch.len(), cols);
+        let r = rect(left + x * w, a.y + y * h, w, h).inset(4.0, 4.0);
         let on = i == st.selected;
         if on {
             ui.out.ring = Some((r, 16.0));
@@ -71,16 +79,43 @@ pub fn draw(ui: &mut Ui) {
         let shot = rect(r.x + 7.0, r.y + 30.0, r.w - 14.0, r.h - 37.0);
         ui.p.fill(shot, 11.0, c.card);
         if win.minimized {
+            // The window manager keeps the last picture of it, which covers this. One that was never open has none.
             ui.picture(&IconRef::App(id), shot.center(48.0, 48.0));
-        } else {
-            ui.out.thumbs.push((*hwnd, shot));
         }
+        ui.out.thumbs.push((*hwnd, shot));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn minimized_windows_have_a_picture_too() {
+        use windows::Win32::System::WinRT::*;
+        // The compositor wants one on its thread.
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for (hwnd, minimized) in [(1, false), (2, true)] {
+            st.wins.push(smooth_platform::wins::Win { hwnd, title: "Files".into(), aumid: String::new(), exe: String::new(), pid: 1, minimized, monitor: 0 });
+            st.switch.push(hwnd);
+        }
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let (w, h) = size(&st, ctx);
+        let mut shown = vec![];
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+            p.inner(rect(0.0, 0.0, w, h), |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui);
+                shown = ui.out.thumbs.iter().map(|t| t.0).collect();
+            })
+        })
+        .unwrap();
+        assert_eq!(shown, [1, 2]);
+    }
+
     #[test]
     fn any_number_of_windows_fits_the_screen() {
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)] {
@@ -94,6 +129,14 @@ mod tests {
     }
 
     #[test]
+    fn a_short_last_row_stands_in_the_middle() {
+        let cells = |n, cols| (0..n).map(|i| cell(i, n, cols)).collect::<Vec<_>>();
+        assert_eq!(cells(5, 3), [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.5, 1.0), (1.5, 1.0)]);
+        assert_eq!(cells(4, 2), [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]);
+        assert_eq!(cells(1, 1), [(0.0, 0.0)]);
+    }
+
+    #[test]
     fn wide_rather_than_tall() {
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let cols = |n| grid(n, ctx).0;
@@ -103,7 +146,7 @@ mod tests {
 
     #[test]
     fn each_tile_has_a_close_button_on_top_without_overlapping_thumbnail() {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         for h in [10isize, 20isize] {
             st.wins.push(smooth_platform::wins::Win { hwnd: h, title: format!("Win {h}"), aumid: "a".into(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
@@ -144,5 +187,45 @@ mod tests {
             let shot = out.thumbs.iter().find(|t| t.0 == h).unwrap().1;
             assert!(close_r.bottom() <= shot.y, "close button must stay in header above thumbnail");
         }
+    }
+
+    #[test]
+    fn selection_ring_tracks_keyboard_selected_while_all_tiles_stay_clickable() {
+        use windows::Win32::System::WinRT::*;
+        let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
+        let _queue = unsafe { CreateDispatcherQueueController(queue) }.unwrap();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        for h in [10isize, 20, 30] {
+            st.wins.push(smooth_platform::wins::Win { hwnd: h, title: format!("Win {h}"), aumid: "a".into(), exe: String::new(), pid: 1, minimized: false, monitor: 1 });
+            st.owner.insert(h, "a".into());
+            st.switch.push(h);
+        }
+        st.selected = 1;
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let (w, h) = size(&st, ctx);
+        let mut out = Out::default();
+        let gfx = smooth_compose::Gfx::new().unwrap();
+        gfx.offscreen(w.ceil() as u32, h.ceil() as u32, 1.0, |p| {
+            p.inner(rect(0.0, 0.0, w, h), |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui);
+                out = ui.out;
+            })
+        })
+        .unwrap();
+        let win_spots: Vec<_> = out.spots.iter().filter(|sp| matches!(sp.act, Act::Window(_))).collect();
+        let hwnds: Vec<_> = win_spots
+            .iter()
+            .filter_map(|sp| match sp.act {
+                Act::Window(x) => Some(x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hwnds, [10, 20, 30]);
+        for (i, sp) in win_spots.iter().enumerate() {
+            assert_eq!(sp.role, Role::Radio(i == 1));
+        }
+        assert_eq!(out.ring, Some((win_spots[1].r, 16.0)));
     }
 }

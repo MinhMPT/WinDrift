@@ -37,7 +37,7 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetLastActivePopup, IsIconic, SetForegroundWindow, ShowWindowAsync, SW_HIDE, SW_MINIMIZE, SW_RESTORE};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, GetLastActivePopup, IsIconic, ShowWindowAsync, SW_HIDE, SW_MINIMIZE, SW_RESTORE};
 
 pub const TASK_NAME: &str = "WinDriftKeyHook";
 pub const FRAME: usize = 32;
@@ -49,10 +49,12 @@ const FLAG_WIN: u8 = 0x02;
 const FLAG_ALT_TAB: u8 = 0x04;
 const FLAG_VOLUME: u8 = 0x08;
 const FLAG_CLIPS: u8 = 0x10;
+const FLAG_WIN_ONLY: u8 = 0x20;
+const FLAG_NOTES: u8 = 0x40;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MainToHelper {
-    SetFlags { active: bool, win: bool, alt_tab: bool, volume: bool, clips: bool },
+    SetFlags { active: bool, win_only: bool, win: bool, alt_tab: bool, volume: bool, clips: bool, notes: bool },
     SetSwitcherRect { open: bool, rect: [i32; 4] },
     RefreshHooks,
     FocusWindow(isize),
@@ -75,11 +77,14 @@ impl MainToHelper {
     pub fn encode(&self) -> [u8; FRAME] {
         let mut b = [0u8; FRAME];
         match *self {
-            MainToHelper::SetFlags { active, win, alt_tab, volume, clips } => {
+            MainToHelper::SetFlags { active, win_only, win, alt_tab, volume, clips, notes } => {
                 b[0] = 0x01;
                 let mut f = 0u8;
                 if active {
                     f |= FLAG_ACTIVE;
+                }
+                if win_only {
+                    f |= FLAG_WIN_ONLY;
                 }
                 if win {
                     f |= FLAG_WIN;
@@ -92,6 +97,9 @@ impl MainToHelper {
                 }
                 if clips {
                     f |= FLAG_CLIPS;
+                }
+                if notes {
+                    f |= FLAG_NOTES;
                 }
                 b[1] = f;
             }
@@ -132,7 +140,15 @@ impl MainToHelper {
         match b[0] {
             0x01 => {
                 let f = b[1];
-                Some(MainToHelper::SetFlags { active: f & FLAG_ACTIVE != 0, win: f & FLAG_WIN != 0, alt_tab: f & FLAG_ALT_TAB != 0, volume: f & FLAG_VOLUME != 0, clips: f & FLAG_CLIPS != 0 })
+                Some(MainToHelper::SetFlags {
+                    active: f & FLAG_ACTIVE != 0,
+                    win_only: f & FLAG_WIN_ONLY != 0,
+                    win: f & FLAG_WIN != 0,
+                    alt_tab: f & FLAG_ALT_TAB != 0,
+                    volume: f & FLAG_VOLUME != 0,
+                    clips: f & FLAG_CLIPS != 0,
+                    notes: f & FLAG_NOTES != 0,
+                })
             }
             0x02 => Some(MainToHelper::SetSwitcherRect { open: b[1] != 0, rect: [i32_at(4)?, i32_at(8)?, i32_at(12)?, i32_at(16)?] }),
             0x03 => Some(MainToHelper::RefreshHooks),
@@ -184,6 +200,13 @@ impl HelperToMain {
                     Key::VolumeUp => b[1] = 12,
                     Key::VolumeDown => b[1] = 13,
                     Key::Mute => b[1] = 14,
+                    Key::Notifications => b[1] = 15,
+                    Key::Sound => b[1] = 16,
+                    Key::Native(vk, shift) => {
+                        b[1] = 17;
+                        b[2] = shift as u8;
+                        b[4..6].copy_from_slice(&vk.to_le_bytes());
+                    }
                 }
             }
             HelperToMain::Snip(t) => {
@@ -216,6 +239,9 @@ impl HelperToMain {
                     12 => Key::VolumeUp,
                     13 => Key::VolumeDown,
                     14 => Key::Mute,
+                    15 => Key::Notifications,
+                    16 => Key::Sound,
+                    17 => Key::Native(u16_at(4)?, b[2] != 0),
                     _ => return None,
                 };
                 Some(HelperToMain::Key(k))
@@ -227,7 +253,7 @@ impl HelperToMain {
 }
 
 fn needs_foreground(k: Key) -> bool {
-    matches!(k, Key::Win | Key::App(..) | Key::Quick | Key::Tray | Key::Search | Key::WinX | Key::Clips | Key::Switch(_) | Key::SwitchDone)
+    matches!(k, Key::Win | Key::App(..) | Key::Quick | Key::Notifications | Key::Tray | Key::Search | Key::WinX | Key::Clips | Key::Sound | Key::Native(..) | Key::Switch(_) | Key::SwitchDone)
 }
 
 /// Stable per-data-dir pipe base name.
@@ -794,11 +820,13 @@ pub fn run_helper(args: &[String]) {
     while read_exact_sync(cmd_pipe.raw(), &mut buf) {
         let Some(cmd) = MainToHelper::decode(&buf) else { continue };
         match cmd {
-            MainToHelper::SetFlags { active, win, alt_tab, volume, clips } => {
+            MainToHelper::SetFlags { active, win_only, win, alt_tab, volume, clips, notes } => {
+                keys::WIN_ONLY.store(win_only, Relaxed);
                 keys::WIN.store(win, Relaxed);
                 keys::ALT_TAB.store(alt_tab, Relaxed);
                 keys::VOLUME.store(volume, Relaxed);
                 keys::CLIPS.store(clips, Relaxed);
+                keys::NOTES.store(notes, Relaxed);
                 keys::set_hook_thread_active(hook_tid, active);
             }
             MainToHelper::SetSwitching(on) => {
@@ -811,9 +839,8 @@ pub fn run_helper(args: &[String]) {
                 keys::refresh_hook_thread(hook_tid);
             }
             MainToHelper::FocusWindow(h) => unsafe {
-                util::earn_foreground();
                 let _ = AllowSetForegroundWindow(server_pid);
-                let _ = SetForegroundWindow(hwnd(h));
+                util::foreground(hwnd(h));
                 let _ = SetFocus(Some(hwnd(h)));
             },
             MainToHelper::ActivateWindow(h) => unsafe {
@@ -821,8 +848,7 @@ pub fn run_helper(args: &[String]) {
                 if IsIconic(w).as_bool() {
                     let _ = ShowWindowAsync(w, SW_RESTORE);
                 }
-                util::earn_foreground();
-                let _ = SetForegroundWindow(GetLastActivePopup(w));
+                util::foreground(GetLastActivePopup(w));
             },
             MainToHelper::MinimizeWindow(h) => unsafe {
                 let _ = ShowWindowAsync(hwnd(h), SW_MINIMIZE);
@@ -843,8 +869,8 @@ mod tests {
     #[test]
     fn wire_protocol_round_trips_all_messages() {
         let cmds = [
-            MainToHelper::SetFlags { active: true, win: true, alt_tab: false, volume: true, clips: false },
-            MainToHelper::SetFlags { active: false, win: false, alt_tab: false, volume: false, clips: false },
+            MainToHelper::SetFlags { active: true, win_only: true, win: true, alt_tab: false, volume: true, clips: false, notes: true },
+            MainToHelper::SetFlags { active: false, win_only: false, win: false, alt_tab: false, volume: false, clips: false, notes: false },
             MainToHelper::SetSwitcherRect { open: true, rect: [-100, 200, 1920, 1080] },
             MainToHelper::SetSwitcherRect { open: false, rect: [0, 0, 0, 0] },
             MainToHelper::RefreshHooks,
@@ -866,10 +892,12 @@ mod tests {
             Key::App(0, false),
             Key::App(8, true),
             Key::Quick,
+            Key::Notifications,
             Key::Tray,
             Key::Search,
             Key::WinX,
             Key::Clips,
+            Key::Sound,
             Key::Switch(false),
             Key::Switch(true),
             Key::SwitchDone,
@@ -878,6 +906,8 @@ mod tests {
             Key::VolumeUp,
             Key::VolumeDown,
             Key::Mute,
+            Key::Native(0x45, false),
+            Key::Native(0x53, true),
         ];
         for k in keys {
             let ev = HelperToMain::Key(k);
@@ -921,7 +951,7 @@ mod tests {
 
             let mut buf = [0u8; FRAME];
             assert!(read_exact_sync(cmd.raw(), &mut buf));
-            assert_eq!(MainToHelper::decode(&buf), Some(MainToHelper::SetFlags { active: true, win: true, alt_tab: true, volume: true, clips: true }));
+            assert_eq!(MainToHelper::decode(&buf), Some(MainToHelper::SetFlags { active: true, win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true }));
 
             let key_ev = HelperToMain::Key(Key::WinX).encode();
             assert!(write_exact_sync(evt.raw(), &key_ev));
@@ -937,7 +967,7 @@ mod tests {
         assert!(read_exact_overlapped(evt_pipe.raw(), &mut buf));
         assert_eq!(HelperToMain::decode(&buf), Some(HelperToMain::Ready { elevated: false, pid: std::process::id() }));
 
-        let set_flags = MainToHelper::SetFlags { active: true, win: true, alt_tab: true, volume: true, clips: true }.encode();
+        let set_flags = MainToHelper::SetFlags { active: true, win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true }.encode();
         assert!(write_exact_overlapped(cmd_pipe.raw(), &set_flags));
 
         assert!(read_exact_overlapped(evt_pipe.raw(), &mut buf));

@@ -10,11 +10,11 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 |---|---|
 | Repo chính thức (upstream) | `https://github.com/fursonek/smooth` |
 | Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
-| Tag chính thức | `v0.5.0` (commit `42bcc18`) |
-| Commit gốc ngay trước bản local | `54532c4` — *Wait for the last update to settle before the next one* |
-| Nhánh làm việc local | `main` |
-| Các commit local (`54532c4..HEAD`) | `e5517fb`, `a9bed72`, `ae593f2`, `fc391a6`, `efec6ce`, `e0705b0`, `b451e1c` |
-| Tổng thay đổi (`54532c4..HEAD`) | `69 files changed, 6558 insertions(+), 1150 deletions(-)` *(chưa tính `docs/FORK_PLAN.md`)* |
+| Tag chính thức | `v0.6.0` (commit `f8599a8`) |
+| Commit gốc ngay trước bản local | `f8599a8` — *Version 0.6.0* |
+| Nhánh làm việc local | `merge/upstream-v0.6.0` *(tách từ `main` tại `59a2ad1`)* |
+| Các commit local trước merge (`54532c4..59a2ad1`) | `e5517fb`, `a9bed72`, `ae593f2`, `fc391a6`, `efec6ce`, `e0705b0`, `74c33fd`, `59a2ad1` |
+| Tổng thay đổi gốc trước merge (`54532c4..59a2ad1`) | `70 files changed` |
 
 **Lịch sử commit local:**
 - `e5517fb` — *Add Windows 11 25H2-style Start menu, Antigravity usage, and local tweaks*
@@ -23,13 +23,15 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 - `fc391a6` — *Rebrand to WinDrift, configure MinhMPT/WinDrift, switch to Vietnamese, refresh README and screenshots*
 - `efec6ce` — *Play Windows notification sound for alerts*
 - `e0705b0` — *Fix global shortcuts over elevated apps with split-privilege key hook helper*
-- `b451e1c` — *Fix Alt+Tab switcher sync with elevated key hook helper*
+- `74c33fd` — *Fix Alt+Tab switcher sync with elevated key hook helper*
+- `59a2ad1` — *Format key hook files and add Tech Stack badges to README*
+- Merge `v0.6.0` (`f8599a8`) trên nhánh `merge/upstream-v0.6.0`: giữ ưu tiên toàn bộ tùy biến WinDrift (Start 25H2, Antigravity, Lock layout, Preview order, Jump List, Status menus, `App::chime()` không `NonRudeHWND`, split-privilege `key_hook.rs` đồng bộ đủ cờ/phím v0.6.0, chỉ giữ 2 ngôn ngữ `en`/`vi` trên engine i18n/NLP/IME mới, bỏ Discord Smooth), tiếp nhận các tính năng/sửa lỗi v0.6.0 (ShowDesktop island, modeless Settings, Claude app limits, minimized Alt+Tab preview & căn giữa hàng cuối, Clipboard clear/row actions, Wi-Fi refresh, clickable media cover, live wallpaper input region, own events in pill, `SHA256SUMS` + attestation release workflow).
 
-> **Lưu ý git:** Hiện tại repo local chỉ cấu hình remote `origin` (`https://github.com/MinhMPT/WinDrift.git`), chưa cấu hình remote `upstream`. Khi cần kéo bản mới từ repo chính thức, chạy bước 1 ở [Mục 3](#3-quy-trình-so-sánh--merge-khi-bản-chính-thức-cập-nhật).
+> **Lưu ý git:** Repo local đã cấu hình remote `upstream` (`https://github.com/fursonek/smooth.git`). Khi cần kéo bản mới từ repo chính thức, chạy bước 2 ở [Mục 3](#3-quy-trình-so-sánh--merge-khi-bản-chính-thức-cập-nhật).
 
 ---
 
-## 2. Tổng hợp chỉnh sửa so với bản chính thức (`54532c4..HEAD`)
+## 2. Tổng hợp chỉnh sửa so với bản chính thức (`v0.6.0 / f8599a8..HEAD`)
 
 ### Theo nhóm tính năng
 
@@ -80,10 +82,10 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
    - Cập nhật metadata `build.rs`, `install.rs`, `release.rs` (`updates = false` mặc định), `update.rs`, `main.rs`, `README.md`, `CONTRIBUTING.md`, làm mới ảnh chụp `docs/images/dark.jpg` & `docs/images/light.jpg`, xóa `docs/images/banner.webp`, giữ nguyên crate nội bộ `smooth-*`, GPL-3.0, attribution `fursonek/smooth` & tuyên bố miễn trừ thương hiệu Microsoft.
    - **File chính:** `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md`, `crates/compose/src/painter.rs`, `crates/core/src/lib.rs`, `crates/core/src/release.rs`, `crates/platform/src/util.rs`, `crates/shell/Cargo.toml`, `crates/shell/build.rs`, `crates/shell/res/windrift.ico`, `crates/shell/res/windrift.manifest`, `crates/shell/src/install.rs`, `crates/shell/src/main.rs`, `crates/shell/src/overlay.rs`, `crates/shell/src/surface.rs`, `crates/shell/src/ui.rs`, `crates/shell/src/update.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/views/welcome.rs`, `crates/shell/src/views/widgets.rs`, `docs/images/banner.webp`, `docs/images/dark.jpg`, `docs/images/light.jpg`.
 
-8. **Chuyển ngôn ngữ phụ sang tiếng Việt**
-   - Xóa bản dịch tiếng Ba Lan (`crates/core/src/pl.txt`), thêm bản dịch tiếng Việt đầy đủ (`crates/core/src/vi.txt`).
+8. **Chuyển ngôn ngữ phụ sang tiếng Việt (chỉ giữ `en` + `vi` trên engine i18n/NLP/IME v0.6.0)**
+   - Xóa bản dịch tiếng Ba Lan cũ (`crates/core/src/pl.txt`) và 14 ngôn ngữ khác của v0.6.0; giữ duy nhất `crates/core/src/lang/en.txt` và `crates/core/src/lang/vi.txt` (bao gồm đầy đủ từ khóa tiếng Việt không dấu/viết tắt cho `quickadd` và `timer`, luôn bật `vi` trong `i18n::words()` kể cả khi UI tiếng Anh).
    - Cập nhật logic ngôn ngữ và xử lý chuỗi tiếng Việt trong `i18n.rs`, `codes.rs`, `edit.rs`, `quickadd.rs`, `search.rs`, `start.rs`, `stash.rs`, `tests/garbage.rs` cùng các view/shell tương ứng.
-   - **File chính:** `crates/core/src/pl.txt` *(xóa)*, `crates/core/src/vi.txt` *(mới)*, `crates/core/src/i18n.rs`, `crates/core/src/codes.rs`, `crates/core/src/edit.rs`, `crates/core/src/quickadd.rs`, `crates/core/src/search.rs`, `crates/core/src/start.rs`, `crates/core/src/stash.rs`, `crates/core/tests/garbage.rs`, `crates/shell/src/views/clips.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/views/quick.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/views/start.rs`, `crates/shell/src/views/switcher.rs`, `crates/shell/src/views/welcome.rs`, `crates/shell/src/views/widgets.rs`.
+   - **File chính:** `crates/core/src/lang/vi.txt`, `crates/core/src/i18n.rs`, `crates/core/src/codes.rs`, `crates/core/src/edit.rs`, `crates/core/src/quickadd.rs`, `crates/core/src/search.rs`, `crates/core/src/start.rs`, `crates/core/src/stash.rs`, `crates/core/tests/garbage.rs`, `crates/shell/src/views/clips.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/views/quick.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/views/start.rs`, `crates/shell/src/views/switcher.rs`, `crates/shell/src/views/welcome.rs`, `crates/shell/src/views/widgets.rs`.
 
 9. **Sửa lỗi nút *Clear everything* của Notification tự khôi phục thông báo**
    - Thêm `Filter` lưu tập `dismissed` IDs, gọi `ClearNotifications()` kèm fallback `RemoveNotification(id)` từng cái, xóa sạch `last`/`looked` và đồng bộ `seen` để poll sau không khôi phục thông báo đã xóa nhưng vẫn nhận thông báo mới.
@@ -91,27 +93,27 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 
 10. **Tùy chọn sắp xếp cửa sổ trong Preview khi hover app trên dock**
     - Thêm `PreviewOrder { Recent, Opened }` trong `Bar` config, ghi nhận thứ tự mở đầu tiên theo `HWND` (`State.opened` / `sync_opened` / `preview_windows`), áp dụng cho `What::Windows` preview và thêm cài đặt **Preview window order** trong **Settings → Bar**.
-    - **File chính:** `crates/core/src/config.rs`, `crates/core/src/vi.txt`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/settings.rs`.
+    - **File chính:** `crates/core/src/config.rs`, `crates/core/src/lang/vi.txt`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/settings.rs`.
 
 11. **Menu chuột phải dock giống taskbar Windows mặc định (Jump List & Status icons)**
     - Thêm module thuần Rust đọc `.customDestinations-ms` và `.automaticDestinations-ms` (CFBF/OLE + `.lnk`), hiển thị tối đa 6 mục Recent/Pinned + 4 Tasks trong `Menu::App`.
     - Thêm menu chuột phải riêng cho `StatusBattery`, `StatusNetwork`, `StatusClock` mở thẳng trang `ms-settings:`.
-    - **File chính:** `crates/platform/src/jumplist.rs` *(mới)*, `crates/platform/src/lib.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/menu.rs`, `crates/core/src/vi.txt`.
+    - **File chính:** `crates/platform/src/jumplist.rs` *(mới)*, `crates/platform/src/lib.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/menu.rs`, `crates/core/src/lang/vi.txt`.
 
 12. **Âm thanh thông báo kiểu Windows**
     - Thêm `toast::silent(xml)` nhận diện cờ `<audio silent="true"/>` từ payload thông báo Windows và trường `Note.silent`.
     - Thêm cấu hình `alerts.sound: bool` (mặc định `true`), công tắc **Play sound** trong **Settings → Notifications** và chuỗi tiếng Việt tương ứng.
     - Thêm `notify::play_sound()` dùng Win32 `PlaySoundW` bất đồng bộ: ưu tiên alias `Notification.Default` theo Windows Sound Scheme, fallback về `%SystemRoot%\Media\Windows Notify System Generic.wav`.
     - Thêm `SOUND_COOLDOWN` (`1s`), `should_play_sound(...)` và `App::chime(...)`: phát cho thông báo Windows, tray balloon (gồm mã OTP và cả khi tắt *Show in the pill*), AI limits, T3 Code agents, cập nhật phiên bản; không phát cho phản hồi thao tác nhỏ (`say()`) và giữ nguyên `MessageBeep` của `timer_done()`; im lặng khi tắt `alerts.sound`, bật *Do not disturb*/chạy *Focus timer*, chơi game toàn màn hình, app bị mute, thông báo trùng/screenshot, hoặc `<audio silent="true"/>`.
-    - **File chính:** `crates/core/src/toast.rs`, `crates/core/src/config.rs`, `crates/core/src/vi.txt`, `crates/platform/src/notify.rs`, `crates/shell/src/app.rs`, `crates/shell/src/render.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/settings.rs`.
+    - **File chính:** `crates/core/src/toast.rs`, `crates/core/src/config.rs`, `crates/core/src/lang/vi.txt`, `crates/platform/src/notify.rs`, `crates/shell/src/app.rs`, `crates/shell/src/render.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/settings.rs`.
 
 13. **Phím tắt toàn cục hoạt động trên ứng dụng Administrator (Split-Privilege Helper)**
     - Giữ tiến trình WinDrift chính ở mức quyền thường `asInvoker` (Medium integrity) để bảo toàn OLE drag-and-drop, WinRT API, autostart và mở app con không bị leo thang quyền.
     - Thêm module `key_hook.rs` chạy tiến trình phụ phân quyền `windrift.exe --key-hook` ở High integrity, giao tiếp qua 2 named pipe một chiều (`-cmd` và `-evt`) có bảo mật SID người dùng hiện tại.
     - Đăng ký tác vụ Task Scheduler khóa chặt quyền (`WinDriftKeyHook`, `TASK_RUNLEVEL_HIGHEST`, chỉ `GRGX` cho SID người dùng hiện tại) để sau 1 lần cấp quyền UAC sẽ tự khởi chạy im lặng không hỏi lại.
     - Thêm tùy chọn `general.elevated_keys: bool` (mặc định `true`), công tắc **Work in administrator apps** cùng trạng thái/nút **Enable** (`Act::ElevateKeys`) trong **Settings → Shortcuts**.
-    - Tách thông điệp `MainToHelper::SetSwitching(bool)` khỏi `SetFlags` để tránh ghi đè trạng thái `SWITCHING` khi đồng bộ cờ phím tắt với helper, đồng thời gọi `s.raise()` khi mở `What::Switcher` để Alt+Tab hiển thị phía trên cửa sổ quyền Administrator (`b451e1c`).
-    - **File chính:** `Cargo.toml`, `crates/core/src/config.rs`, `crates/core/src/vi.txt`, `crates/platform/src/key_hook.rs` *(mới)*, `crates/platform/src/keys.rs`, `crates/platform/src/lib.rs`, `crates/platform/src/wins.rs`, `crates/shell/src/acts.rs`, `crates/shell/src/app.rs`, `crates/shell/src/clips.rs`, `crates/shell/src/input.rs`, `crates/shell/src/install.rs`, `crates/shell/src/jobs.rs`, `crates/shell/src/main.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/win.rs`.
+    - Tách thông điệp `MainToHelper::SetSwitching(bool)` khỏi `SetFlags` để tránh ghi đè trạng thái `SWITCHING` khi đồng bộ cờ phím tắt với helper, đồng thời gọi `s.raise()` khi mở `What::Switcher` để Alt+Tab hiển thị phía trên cửa sổ quyền Administrator (`74c33fd`).
+    - **File chính:** `Cargo.toml`, `crates/core/src/config.rs`, `crates/core/src/lang/vi.txt`, `crates/platform/src/key_hook.rs` *(mới)*, `crates/platform/src/keys.rs`, `crates/platform/src/lib.rs`, `crates/platform/src/wins.rs`, `crates/shell/src/acts.rs`, `crates/shell/src/app.rs`, `crates/shell/src/clips.rs`, `crates/shell/src/input.rs`, `crates/shell/src/install.rs`, `crates/shell/src/jobs.rs`, `crates/shell/src/main.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/settings.rs`, `crates/shell/src/win.rs`.
 
 14. **Cấu hình, build & repo**
     - Bổ sung Windows feature cần thiết trong `Cargo.toml`, bỏ qua `/graphify-out/` trong `.gitignore`, cập nhật CI/release workflows cho tên binary `windrift.exe`.
@@ -123,7 +125,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 |---|---|---|
 | Repo & CI | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md` | Trung bình ở `Cargo.toml`, `README.md` |
 | `smooth-compose` | `painter.rs` | Thấp |
-| `smooth-core` | `config.rs`, `pl.txt` *(xóa)*, `vi.txt` *(mới)*, `i18n.rs` | **Cao** |
+| `smooth-core` | `config.rs`, `lang/vi.txt`, `i18n.rs` *(đã xóa `pl.txt` và 14 ngôn ngữ khác)* | **Cao** |
 | `smooth-core` | `codes.rs`, `edit.rs`, `lib.rs`, `quickadd.rs`, `release.rs`, `search.rs`, `start.rs` *(mới)*, `stash.rs`, `store.rs`, `toast.rs`, `usage.rs`, `tests/garbage.rs` | Trung bình (trừ `start.rs`) |
 | `smooth-motion` | `lib.rs` | Thấp |
 | `smooth-platform` | `apps.rs`, `jumplist.rs` *(mới)*, `key_hook.rs` *(mới)*, `keys.rs`, `lib.rs`, `notify.rs`, `tray.rs`, `util.rs`, `wins.rs` | **Cao** ở `keys.rs`, `notify.rs` (thấp ở file mới) |
@@ -142,26 +144,26 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
    git fetch upstream --tags
    ```
 
-2. **Xem upstream đã đổi gì kể từ mốc gốc `54532c4`:**
+2. **Xem upstream đã đổi gì kể từ mốc gốc `f8599a8`:**
    ```powershell
    git fetch upstream --tags
-   git log --oneline 54532c4..upstream/main
-   git diff --stat 54532c4..upstream/main
+   git log --oneline f8599a8..upstream/main
+   git diff --stat f8599a8..upstream/main
    ```
 
 3. **So sánh danh sách file trùng nhau giữa local và upstream:**
    ```powershell
    # File local đã sửa
-   git diff --name-only 54532c4..HEAD
+   git diff --name-only f8599a8..HEAD
    # File upstream đã sửa (dễ xem phần giao nhau)
-   git diff --name-only 54532c4..upstream/main
+   git diff --name-only f8599a8..upstream/main
    ```
 
 4. **Tạo nhánh thử merge/rebase để không ảnh hưởng `main`:**
    ```powershell
    git checkout -b merge/upstream-vX.Y.Z
    git merge upstream/vX.Y.Z
-   # hoặc: git rebase --onto upstream/vX.Y.Z 54532c4
+   # hoặc: git rebase --onto upstream/vX.Y.Z f8599a8
    ```
 
 5. **Kiểm tra sau khi xử lý conflict:**

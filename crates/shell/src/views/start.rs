@@ -642,7 +642,7 @@ mod tests {
     }
 
     fn sample_state() -> State {
-        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, vietnamese: false, accent: None };
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         st.cfg.search.start_style = StartStyle::Win11;
         st.cfg.bar.start_pins = Some((0..20).map(|i| format!("app{i}")).collect());

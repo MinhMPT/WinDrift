@@ -6,7 +6,9 @@ fn main() {
         .set_manifest_file("res/windrift.manifest")
         .set("ProductName", "WinDrift")
         .set("FileDescription", "WinDrift — Windows 11 desktop shell")
+        .set("CompanyName", "WinDrift contributors")
         .set("OriginalFilename", "windrift.exe")
+        .set("InternalName", "windrift")
         .set("LegalCopyright", "WinDrift contributors / Smooth contributors, GPL-3.0");
     if let Err(e) = r.compile() {
         // The program works without it, for those who build without the resource compiler.

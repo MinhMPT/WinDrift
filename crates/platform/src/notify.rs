@@ -1,12 +1,14 @@
 //! Notifications that other apps show.
 use crate::sqlite::Db;
 use crate::Post;
+use smooth_core::looks::Looks;
 use smooth_core::toast::{face, lines, link, silent, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use windows::core::*;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
@@ -40,14 +42,30 @@ pub enum Cmd {
     Clear,
 }
 
+/// The list that Windows itself keeps.
+fn database() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))
+}
+type Stamp = (u64, SystemTime);
+/// Changes whenever a notification comes or goes, and costs next to nothing to ask for. The time in the
+/// folder lags behind, only an open file tells the real one.
+fn stamp() -> Option<(Stamp, Option<Stamp>)> {
+    let of = |p: PathBuf| {
+        let m = File::open(p).ok()?.metadata().ok()?;
+        Some((m.len(), m.modified().ok()?))
+    };
+    let db = database()?;
+    // New entries go to a second file first, which is not always there.
+    Some((of(db.clone())?, of(db.with_extension("db-wal"))))
+}
+
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
 /// from the last time.
 fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
     const ONE: &CStr = c"SELECT n.Payload, h.PrimaryId, n.ArrivalTime FROM Notification n JOIN NotificationHandler h ON h.RecordId = n.HandlerId WHERE n.Id = ?1 ORDER BY n.ArrivalTime DESC LIMIT 1";
-    let dir = std::env::var_os("LOCALAPPDATA")?;
-    let db = Db::open(&Path::new(&dir).join(r"Microsoft\Windows\Notifications\wpndatabase.db"))?;
+    let db = Db::open(&database()?)?;
     let mut out = vec![];
     for id in ids {
         let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
@@ -112,6 +130,18 @@ pub fn play_sound() {
     }
 }
 
+/// Removing or clearing a notification through the listener does not always take: Windows keeps handing
+/// the same ones back, so they would reappear. We remember the ids the user got rid of and leave them out
+/// until Windows drops them for good. `present` are the ids it lists now; `cleared` means the user just
+/// cleared everything.
+fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
+    if cleared {
+        gone.extend(present.iter().copied());
+    }
+    // Once Windows forgets one, so do we, so a later notification may reuse its id.
+    gone.retain(|id| present.contains(id));
+}
+
 /// Tracks dismissed/cleared notification IDs so stale snapshots from Windows never resurrect them.
 #[derive(Default)]
 struct Filter {
@@ -135,7 +165,7 @@ impl Filter {
     }
     /// Prunes dismissed IDs that Windows has finally dropped, returning only currently visible IDs.
     fn visible_ids(&mut self, raw: &[u32]) -> Vec<u32> {
-        self.dismissed.retain(|id| raw.contains(id));
+        still_gone(&mut self.dismissed, raw, false);
         raw.iter().copied().filter(|id| !self.dismissed.contains(id)).collect()
     }
     fn record_seen(&mut self, ids: HashSet<u32>) -> Vec<u32> {
@@ -157,13 +187,17 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut last: Vec<Note> = vec![];
         let mut filter = Filter::default();
         let mut late: u32 = 0;
+        let mut forced = false;
+        let mut looks = Looks::default();
         loop {
-            // The change event only works for packaged apps, so look every now and then.
-            // One look costs well under a millisecond when nothing changed.
+            // The change event only works for packaged apps, so look every now and then. Every notification
+            // there is costs several calls into another process, so ask first whether anything was written.
             match rx.recv_timeout(Duration::from_millis(1500)) {
                 Ok(Cmd::Remove(id)) => {
                     filter.dismiss(id);
                     let _ = l.RemoveNotification(id);
+                    forced = true;
+                    looks.again();
                     let before = last.len();
                     last.retain(|n| n.id != id);
                     if last.len() != before {
@@ -172,8 +206,10 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 }
                 Ok(Cmd::Clear) => {
                     let mut all: Vec<u32> = last.iter().map(|n| n.id).chain(filter.looked.iter().copied()).collect();
+                    let mut queried = false;
                     if allowed(l.GetAccessStatus()) {
                         if let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) {
+                            queried = true;
                             all.extend((&list).into_iter().filter_map(|n| n.Id().ok()));
                         }
                     }
@@ -184,35 +220,56 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     for id in all {
                         let _ = l.RemoveNotification(id);
                     }
+                    if !queried {
+                        forced = true;
+                        looks.again();
+                    }
                     if !last.is_empty() {
                         last.clear();
                         post(Event::All(vec![], vec![]));
                     }
                 }
-                Ok(Cmd::Look) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Cmd::Look) => looks.again(),
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
             }
-            if !allowed(l.GetAccessStatus()) {
+            // Before the look: what is written during it counts for the next one.
+            if !looks.due(stamp()) {
                 continue;
             }
-            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else { continue };
+            if !allowed(l.GetAccessStatus()) {
+                looks.again();
+                continue;
+            }
+            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else {
+                looks.again();
+                continue;
+            };
             let raw_ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
             let ids = filter.visible_ids(&raw_ids);
-            if filter.seen.is_some() && ids.len() == filter.looked.len() && ids.iter().all(|i| filter.looked.contains(i)) {
+            if !forced && filter.seen.is_some() && ids.len() == filter.looked.len() && ids.iter().all(|i| filter.looked.contains(i)) {
                 continue;
             }
             let mut now = match read(&ids, &last) {
                 Some(v) => v,
                 None if late < 5 => {
                     late += 1;
+                    looks.again();
                     continue;
                 }
                 None => list.into_iter().filter_map(|n| ask(&n).ok()).filter(|n| !filter.dismissed.contains(&n.id)).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
             late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
-            filter.looked = if late == 0 { ids } else { vec![] };
+            filter.looked = if late == 0 {
+                ids
+            } else {
+                looks.again();
+                vec![]
+            };
+            forced = false;
             now.retain(|n| !n.title.is_empty() || !n.body.is_empty());
+            now.retain(|n| !filter.dismissed.contains(&n.id));
             now.sort_by_key(|n| std::cmp::Reverse(n.at));
             let visible_set: HashSet<u32> = now.iter().map(|n| n.id).collect();
             let new = filter.record_seen(visible_set);
@@ -234,10 +291,8 @@ mod tests {
         let mut f = Filter::default();
         assert_eq!(f.visible_ids(&[1, 2]), vec![1, 2]);
         assert!(f.record_seen([1, 2].into_iter().collect()).is_empty());
-        // Clear all existing notifications; Windows may still report them for several polls.
         f.clear([1, 2]);
         assert!(f.visible_ids(&[1, 2]).is_empty());
-        // A brand-new notification (id=3) still shows up as new while 1 & 2 stay hidden.
         let vis = f.visible_ids(&[1, 2, 3]);
         assert_eq!(vis, vec![3]);
         let new = f.record_seen(vis.into_iter().collect());
@@ -250,8 +305,31 @@ mod tests {
         f.dismiss(10);
         assert_eq!(f.visible_ids(&[10, 11]), vec![11]);
         assert!(f.dismissed.contains(&10));
-        // Once Windows finishes removing id=10, it leaves the dismissed set cleanly.
         assert_eq!(f.visible_ids(&[11]), vec![11]);
         assert!(!f.dismissed.contains(&10));
+    }
+
+    #[test]
+    fn cleared_notifications_stay_gone_until_windows_drops_them() {
+        let mut gone = HashSet::new();
+        still_gone(&mut gone, &[1, 2, 3], true);
+        assert_eq!(gone, HashSet::from([1, 2, 3]));
+        still_gone(&mut gone, &[3, 2, 1], false);
+        assert_eq!(gone, HashSet::from([1, 2, 3]));
+        still_gone(&mut gone, &[1, 3], false);
+        assert_eq!(gone, HashSet::from([1, 3]));
+        still_gone(&mut gone, &[1, 3, 4], false);
+        assert!(!gone.contains(&4));
+        still_gone(&mut gone, &[], false);
+        assert!(gone.is_empty());
+    }
+
+    #[test]
+    fn one_removed_notification_does_not_come_back() {
+        let mut gone = HashSet::from([7]);
+        still_gone(&mut gone, &[7, 8], false);
+        assert!(gone.contains(&7), "held back while Windows still lists it");
+        still_gone(&mut gone, &[8], false);
+        assert!(gone.is_empty(), "forgotten once Windows drops it");
     }
 }
