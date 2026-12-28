@@ -67,8 +67,6 @@ pub enum Ev {
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
-    /// A window's Z-order changed outside of our own `raise()`.
-    ZOrder(isize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,7 +82,6 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
-    static RAISING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -93,7 +90,7 @@ pub const STRIP: u32 = WM_APP + 2;
 
 pub fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
-        if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) | (Ev::ZOrder(a), Some(Ev::ZOrder(b))) = (&e, q.back()) {
+        if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {
             if a == b {
                 q.pop_back();
             }
@@ -239,15 +236,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                 }
             }
-            WM_WINDOWPOSCHANGED => {
-                if !RAISING.get() && l.0 != 0 {
-                    let wp = &*(l.0 as *const WINDOWPOS);
-                    if !wp.flags.contains(SWP_NOZORDER) {
-                        push(Ev::ZOrder(me));
-                    }
-                }
-                return DefWindowProcW(h, m, w, l);
-            }
             WM_ACTIVATE => {
                 push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize));
                 // This is what gives the window the keyboard.
@@ -380,18 +368,41 @@ pub fn visible(h: isize, on: bool) {
     }
 }
 pub fn raise(h: isize) {
-    let was = RAISING.replace(true);
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
-    RAISING.set(was);
 }
-/// Whether a visible foreign window sits above `show` in Z-order.
+fn window_band(h: HWND) -> Option<u32> {
+    use std::sync::OnceLock;
+    use windows::Win32::System::LibraryLoader::GetProcAddress;
+    type GetWindowBandFn = unsafe extern "system" fn(HWND, *mut u32) -> BOOL;
+    static FN: OnceLock<Option<GetWindowBandFn>> = OnceLock::new();
+    let f = (*FN.get_or_init(|| unsafe {
+        let m = GetModuleHandleW(w!("user32.dll")).ok()?;
+        let p = GetProcAddress(m, s!("GetWindowBand"))?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, GetWindowBandFn>(p))
+    }))?;
+    let mut band = 0u32;
+    unsafe { f(h, &mut band).as_bool().then_some(band) }
+}
+fn is_tiny_helper(r: RECT) -> bool {
+    (r.right - r.left) <= 1 && (r.bottom - r.top) <= 1
+}
+fn rects_overlap(a: RECT, b: RECT) -> bool {
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+/// Whether a visible foreign window in the same Z-order band sits above `show` and overlaps it.
 pub fn obscured(show: isize) -> bool {
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     unsafe {
+        let me = hwnd(show);
+        let mut show_rect = RECT::default();
+        if GetWindowRect(me, &mut show_rect).is_err() {
+            return false;
+        }
+        let our_band = window_band(me);
         let self_pid = GetCurrentProcessId();
-        let mut cur = GetWindow(hwnd(show), GW_HWNDPREV);
+        let mut cur = GetWindow(me, GW_HWNDPREV);
         for _ in 0..512 {
             let Ok(w) = cur else { break };
             if w.is_invalid() {
@@ -401,12 +412,23 @@ pub fn obscured(show: isize) -> bool {
                 let mut pid = 0u32;
                 GetWindowThreadProcessId(w, Some(&mut pid));
                 if pid != 0 && pid != self_pid {
-                    let mut cloaked = 0u32;
-                    let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
-                    if cloaked == 0 {
-                        let mut r = RECT::default();
-                        if GetWindowRect(w, &mut r).is_ok() && r.right > r.left && r.bottom > r.top {
-                            return true;
+                    let same_band = match (our_band, window_band(w)) {
+                        (Some(a), Some(b)) => a == b,
+                        _ => true,
+                    };
+                    if same_band {
+                        let mut cloaked = 0u32;
+                        let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+                        if cloaked == 0 {
+                            let mut r = RECT::default();
+                            if GetWindowRect(w, &mut r).is_ok() && !is_tiny_helper(r) && rects_overlap(r, show_rect) {
+                                let mut cls = [0u16; 64];
+                                let n = GetClassNameW(w, &mut cls);
+                                let name = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
+                                if !matches!(name.as_str(), "Shell_TrayWnd" | "Shell_SecondaryTrayWnd") {
+                                    return true;
+                                }
+                            }
                         }
                     }
                 }
@@ -555,5 +577,15 @@ mod tests {
         assert_eq!(utf16_to_char_offset("a😀b", 3), 2);
         assert_eq!(utf16_to_char_offset("a😀b", 4), 3);
         assert_eq!(utf16_to_char_offset("a😀b", 99), 3);
+    }
+    #[test]
+    fn obscured_helpers_ignore_tiny_and_disjoint_windows() {
+        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert!(is_tiny_helper(RECT { left: 0, top: 0, right: 1, bottom: 1 }));
+        assert!(is_tiny_helper(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
+        assert!(!is_tiny_helper(RECT { left: 0, top: 254, right: 970, bottom: 1146 }));
+        assert!(rects_overlap(screen, RECT { left: 0, top: 254, right: 970, bottom: 1146 }));
+        assert!(!rects_overlap(screen, RECT { left: 1920, top: 0, right: 3840, bottom: 1080 }));
+        assert!(!rects_overlap(screen, RECT { left: 0, top: 1080, right: 1920, bottom: 2160 }));
     }
 }

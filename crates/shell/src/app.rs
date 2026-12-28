@@ -753,7 +753,12 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
-            Tick::Raise => self.raise_screens(true),
+            Tick::Raise => {
+                self.raise_screens(true);
+                if self.has_open_overlay() && self.tray_menu.is_none() {
+                    self.after(Tick::Raise, 100);
+                }
+            }
         }
     }
 
@@ -860,16 +865,13 @@ impl App {
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
-            Ev::ZOrder(h) => {
-                let check = self.screens.iter().find(|s| s.show == h || s.input == h).is_some_and(|s| self.can_raise_screen(s) && win::obscured(s.show));
-                if check && !self.waiting(Tick::Raise) && self.raise_guard.allow_reactive(Instant::now()) {
-                    self.after(Tick::Raise, 35);
-                }
-            }
             e => self.input(e),
         }
     }
 
+    fn has_open_overlay(&self) -> bool {
+        self.shown.panel.is_some() || self.shown.menu.is_some()
+    }
     fn can_raise_screen(&self, s: &Overlay) -> bool {
         if s.side == Side::Gone {
             return false;
@@ -1073,6 +1075,17 @@ impl App {
                 self.raise_screens(true);
                 if self.game {
                     self.after(Tick::Windows, 40);
+                }
+            }
+            Msg::Windows(wins::Change::ZOrder) => {
+                if self.has_open_overlay() {
+                    // Never let pinned-on-top apps (e.g. Unity's TaskBarHero) steal Z-order from an open panel/menu.
+                    self.raise_screens(true);
+                } else {
+                    let obscured = self.screens.iter().any(|s| self.can_raise_screen(s) && win::obscured(s.show));
+                    if obscured && !self.waiting(Tick::Raise) && self.raise_guard.allow_reactive(Instant::now()) {
+                        self.after(Tick::Raise, 35);
+                    }
                 }
             }
             Msg::Windows(wins::Change::Moved) => self.after(Tick::Look, 60),
@@ -1887,6 +1900,9 @@ impl App {
         self.st.start_folder = None;
         self.st.start_origin = None;
         self.dirty |= topic::VIEW;
+        if !self.has_open_overlay() {
+            self.cancel(Tick::Raise);
+        }
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
         if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
@@ -1911,6 +1927,9 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
+            if !self.has_open_overlay() {
+                self.cancel(Tick::Raise);
+            }
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
