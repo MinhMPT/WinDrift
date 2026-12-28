@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Re-raise obscured screens after a focus change or external Z-order push.
+    Raise,
 }
 
 struct TrayMenu {
@@ -98,6 +100,39 @@ const GIVE_BACK: u32 = 3;
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
+
+#[derive(Default)]
+struct RaiseGuard {
+    window_start: Option<Instant>,
+    burst: u8,
+    cooldown_until: Option<Instant>,
+}
+impl RaiseGuard {
+    const WINDOW: Duration = Duration::from_millis(500);
+    const MAX_BURST: u8 = 4;
+    const COOLDOWN: Duration = Duration::from_millis(1500);
+
+    fn reset(&mut self) {
+        self.window_start = None;
+        self.burst = 0;
+        self.cooldown_until = None;
+    }
+    fn allow_reactive(&mut self, now: Instant) -> bool {
+        if self.cooldown_until.is_some_and(|until| now < until) {
+            return false;
+        }
+        if self.window_start.is_none_or(|t| now.saturating_duration_since(t) >= Self::WINDOW) {
+            self.window_start = Some(now);
+            self.burst = 0;
+        }
+        if self.burst >= Self::MAX_BURST {
+            self.cooldown_until = Some(now + Self::COOLDOWN);
+            return false;
+        }
+        self.burst += 1;
+        true
+    }
+}
 
 /// What must be written to disk.
 #[derive(Default)]
@@ -234,6 +269,7 @@ pub struct App {
     memory: Memory,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
+    raise_guard: RaiseGuard,
     quit: bool,
 }
 
@@ -332,6 +368,7 @@ impl App {
             apps_again: vec![],
             memory: store::load(&crate::update::memory_file()),
             pins_were: vec![],
+            raise_guard: RaiseGuard::default(),
             quit: false,
         };
         a.tidy();
@@ -716,6 +753,7 @@ impl App {
                 }
             }
             Tick::TrayMenu => self.tray_foreground(true),
+            Tick::Raise => self.raise_screens(true),
         }
     }
 
@@ -822,10 +860,36 @@ impl App {
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, a) => self.asked(h, n, a),
+            Ev::ZOrder(h) => {
+                let check = self.screens.iter().find(|s| s.show == h || s.input == h).is_some_and(|s| self.can_raise_screen(s) && win::obscured(s.show));
+                if check && !self.waiting(Tick::Raise) && self.raise_guard.allow_reactive(Instant::now()) {
+                    self.after(Tick::Raise, 35);
+                }
+            }
             e => self.input(e),
         }
     }
 
+    fn can_raise_screen(&self, s: &Overlay) -> bool {
+        if s.side == Side::Gone {
+            return false;
+        }
+        // A tray app's own popup must be free to appear over Quick settings.
+        if self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
+            return false;
+        }
+        if self.game && !self.shown.panel.as_ref().is_some_and(|p| p.monitor == s.m.id) {
+            return false;
+        }
+        true
+    }
+    fn raise_screens(&self, only_obscured: bool) {
+        for s in &self.screens {
+            if self.can_raise_screen(s) && (!only_obscured || win::obscured(s.show)) {
+                s.raise();
+            }
+        }
+    }
     fn shell(&mut self, code: u32, h: isize) {
         const ACTIVATED: [u32; 2] = [4, 0x8004];
         const FLASH: u32 = 0x8006;
@@ -843,12 +907,8 @@ impl App {
         }
         if ACTIVATED.contains(&code) {
             self.activated();
-            for s in &self.screens {
-                // A tray app's own popup must be free to appear over Quick settings.
-                if !self.tray_menu.as_ref().is_some_and(|menu| menu.input == s.input) {
-                    s.raise();
-                }
-            }
+            self.raise_guard.reset();
+            self.raise_screens(false);
         }
         self.after(Tick::Windows, 40);
     }
@@ -1009,6 +1069,8 @@ impl App {
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
                 self.tray_foreground(false);
+                self.raise_guard.reset();
+                self.raise_screens(true);
                 if self.game {
                     self.after(Tick::Windows, 40);
                 }
@@ -1707,9 +1769,11 @@ impl App {
             self.prepare(&what);
         }
         self.dirty |= topic::VIEW;
+        self.raise_guard.reset();
         if let Some(s) = self.screen(monitor) {
             s.raise();
         }
+        self.later(Tick::Raise, 60);
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
         if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
@@ -1736,6 +1800,11 @@ impl App {
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
+        self.raise_guard.reset();
+        if let Some(s) = self.screen(monitor).filter(|s| self.can_raise_screen(s)) {
+            s.raise();
+        }
+        self.later(Tick::Raise, 60);
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
@@ -1863,6 +1932,11 @@ impl App {
         }
         self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
         self.dirty |= topic::VIEW;
+        self.raise_guard.reset();
+        if let Some(s) = self.screen(monitor).filter(|s| self.can_raise_screen(s)) {
+            s.raise();
+        }
+        self.later(Tick::Raise, 60);
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 if wins::foreground() != h {
@@ -2428,5 +2502,26 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn raise_guard_limits_reactive_bursts_and_resets_on_user_action() {
+        let mut guard = RaiseGuard::default();
+        let t0 = Instant::now();
+        for i in 0..4 {
+            assert!(guard.allow_reactive(t0 + Duration::from_millis(i * 50)));
+        }
+        // 5th reactive raise within the 500ms window enters 1500ms cooldown.
+        assert!(!guard.allow_reactive(t0 + Duration::from_millis(250)));
+        assert!(!guard.allow_reactive(t0 + Duration::from_millis(1000)));
+        // Allowed again once cooldown expires.
+        assert!(guard.allow_reactive(t0 + Duration::from_millis(1800)));
+        // Trigger cooldown again, then verify reset() clears it immediately.
+        for i in 1..=3 {
+            assert!(guard.allow_reactive(t0 + Duration::from_millis(1800 + i * 50)));
+        }
+        assert!(!guard.allow_reactive(t0 + Duration::from_millis(2000)));
+        guard.reset();
+        assert!(guard.allow_reactive(t0 + Duration::from_millis(2010)));
     }
 }

@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -67,6 +67,8 @@ pub enum Ev {
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     Ask(isize, usize, crate::uia::Ask),
+    /// A window's Z-order changed outside of our own `raise()`.
+    ZOrder(isize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,7 @@ thread_local! {
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    static RAISING: Cell<bool> = const { Cell::new(false) };
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -90,7 +93,7 @@ pub const STRIP: u32 = WM_APP + 2;
 
 pub fn push(e: Ev) {
     QUEUE.with_borrow_mut(|q| {
-        if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) = (&e, q.back()) {
+        if let (Ev::Move(a, ..), Some(Ev::Move(b, ..))) | (Ev::ZOrder(a), Some(Ev::ZOrder(b))) = (&e, q.back()) {
             if a == b {
                 q.pop_back();
             }
@@ -236,6 +239,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     }
                 }
             }
+            WM_WINDOWPOSCHANGED => {
+                if !RAISING.get() && l.0 != 0 {
+                    let wp = &*(l.0 as *const WINDOWPOS);
+                    if !wp.flags.contains(SWP_NOZORDER) {
+                        push(Ev::ZOrder(me));
+                    }
+                }
+                return DefWindowProcW(h, m, w, l);
+            }
             WM_ACTIVATE => {
                 push(Ev::Active(me, w.0 & 0xffff != WA_INACTIVE as usize));
                 // This is what gives the window the keyboard.
@@ -368,8 +380,40 @@ pub fn visible(h: isize, on: bool) {
     }
 }
 pub fn raise(h: isize) {
+    let was = RAISING.replace(true);
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+    RAISING.set(was);
+}
+/// Whether a visible foreign window sits above `show` in Z-order.
+pub fn obscured(show: isize) -> bool {
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    unsafe {
+        let self_pid = GetCurrentProcessId();
+        let mut cur = GetWindow(hwnd(show), GW_HWNDPREV);
+        for _ in 0..512 {
+            let Ok(w) = cur else { break };
+            if w.is_invalid() {
+                break;
+            }
+            if IsWindowVisible(w).as_bool() {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(w, Some(&mut pid));
+                if pid != 0 && pid != self_pid {
+                    let mut cloaked = 0u32;
+                    let _ = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
+                    if cloaked == 0 {
+                        let mut r = RECT::default();
+                        if GetWindowRect(w, &mut r).is_ok() && r.right > r.left && r.bottom > r.top {
+                            return true;
+                        }
+                    }
+                }
+            }
+            cur = GetWindow(w, GW_HWNDPREV);
+        }
+        false
     }
 }
 pub fn destroy(h: isize) {
