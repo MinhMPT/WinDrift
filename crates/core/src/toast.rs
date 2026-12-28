@@ -61,6 +61,200 @@ pub fn face(xml: &str) -> Option<Face> {
     None
 }
 
+/// Whether a toast should stay visible until the user acts on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scenario {
+    #[default]
+    Default,
+    IncomingCall,
+    Alarm,
+    Reminder,
+}
+impl Scenario {
+    pub fn is_persistent(self) -> bool {
+        !matches!(self, Scenario::Default)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivationType {
+    Foreground,
+    Background,
+    Protocol,
+    SystemDismiss,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectionOption {
+    pub id: String,
+    pub content: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputKind {
+    Text { placeholder: Option<String>, default_value: Option<String> },
+    Selection { default_id: Option<String>, options: Vec<SelectionOption> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub id: String,
+    pub title: Option<String>,
+    pub kind: InputKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub content: String,
+    pub arguments: String,
+    pub activation: ActivationType,
+    pub input_id: Option<String>,
+}
+
+const MAX_INPUTS: usize = 5;
+const MAX_ACTIONS: usize = 5;
+const MAX_SELECTIONS: usize = 32;
+
+/// The scenario declared on `<toast scenario="..."/>`.
+pub fn scenario(xml: &str) -> Scenario {
+    let Some(i) = xml.find("<toast") else { return Scenario::Default };
+    let rest = &xml[i + 6..];
+    let Some(end) = end_of_tag(rest) else { return Scenario::Default };
+    let tag = &rest[..end];
+    if !tag.starts_with(char::is_whitespace) {
+        return Scenario::Default;
+    }
+    match attr(tag, "scenario") {
+        Some(s) if s.eq_ignore_ascii_case("incomingCall") => Scenario::IncomingCall,
+        Some(s) if s.eq_ignore_ascii_case("alarm") => Scenario::Alarm,
+        Some(s) if s.eq_ignore_ascii_case("reminder") => Scenario::Reminder,
+        _ => Scenario::Default,
+    }
+}
+
+/// Parses `<actions>` inputs and buttons from a Windows toast XML payload.
+/// Skips `placement="contextMenu"`, caps inputs/actions at 5 and selections at 32.
+pub fn actions(xml: &str) -> (Vec<Input>, Vec<Action>) {
+    let Some(start) = find_actions_body(xml) else { return (vec![], vec![]) };
+    let Some(close) = start.find("</actions") else { return (vec![], vec![]) };
+    let body = &start[..close];
+
+    let mut inputs = Vec::new();
+    let mut rest = body;
+    while inputs.len() < MAX_INPUTS {
+        let Some(i) = rest.find("<input") else { break };
+        rest = &rest[i + 6..];
+        let Some(end) = end_of_tag(rest) else { break };
+        let tag = &rest[..end];
+        let after = &rest[end + 1..];
+        if !tag.is_empty() && !tag.starts_with(|c: char| c.is_whitespace() || c == '/') {
+            rest = after;
+            continue;
+        }
+        let self_closing = tag.trim_end().ends_with('/');
+        let (inner, next) = if self_closing {
+            ("", after)
+        } else if let Some(close_i) = after.find("</input") {
+            let skip = after[close_i..].find('>').map_or(after.len(), |g| close_i + g + 1);
+            (&after[..close_i], &after[skip..])
+        } else {
+            ("", after)
+        };
+        rest = next;
+
+        let Some(id) = attr(tag, "id").filter(|s| !s.is_empty()) else { continue };
+        let title = attr(tag, "title").filter(|s| !s.trim().is_empty());
+        let kind_str = attr(tag, "type").unwrap_or_default();
+        if kind_str.eq_ignore_ascii_case("text") {
+            let placeholder = attr(tag, "placeHolderContent").filter(|s| !s.trim().is_empty());
+            let default_value = attr(tag, "defaultInput");
+            inputs.push(Input { id, title, kind: InputKind::Text { placeholder, default_value } });
+        } else if kind_str.eq_ignore_ascii_case("selection") {
+            let default_id = attr(tag, "defaultInput").filter(|s| !s.is_empty());
+            let options = parse_selections(inner);
+            if !options.is_empty() {
+                inputs.push(Input { id, title, kind: InputKind::Selection { default_id, options } });
+            }
+        }
+    }
+
+    let mut actions = Vec::new();
+    let mut rest = body;
+    while actions.len() < MAX_ACTIONS {
+        let Some(i) = rest.find("<action") else { break };
+        rest = &rest[i + 7..];
+        let Some(end) = end_of_tag(rest) else { break };
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if !tag.is_empty() && !tag.starts_with(|c: char| c.is_whitespace() || c == '/') {
+            continue;
+        }
+        if attr(tag, "placement").is_some_and(|p| p.eq_ignore_ascii_case("contextMenu")) {
+            continue;
+        }
+        let arguments = attr(tag, "arguments").unwrap_or_default();
+        let activation = match attr(tag, "activationType") {
+            None => ActivationType::Foreground,
+            Some(a) if a.eq_ignore_ascii_case("foreground") => ActivationType::Foreground,
+            Some(a) if a.eq_ignore_ascii_case("background") => ActivationType::Background,
+            Some(a) if a.eq_ignore_ascii_case("protocol") => {
+                if !is_link(&arguments) {
+                    continue;
+                }
+                ActivationType::Protocol
+            }
+            Some(a) if a.eq_ignore_ascii_case("system:dismiss") => ActivationType::SystemDismiss,
+            Some(a) if a.eq_ignore_ascii_case("system") && arguments.eq_ignore_ascii_case("dismiss") => ActivationType::SystemDismiss,
+            Some(_) => continue,
+        };
+        let content = attr(tag, "content").unwrap_or_default();
+        let input_id = attr(tag, "hint-inputId").filter(|s| !s.is_empty());
+        if content.trim().is_empty() && input_id.is_none() && activation != ActivationType::SystemDismiss {
+            continue;
+        }
+        actions.push(Action { content, arguments, activation, input_id });
+    }
+
+    (inputs, actions)
+}
+
+fn find_actions_body(xml: &str) -> Option<&str> {
+    let mut rest = xml;
+    while let Some(i) = rest.find("<actions") {
+        rest = &rest[i + 8..];
+        let end = end_of_tag(rest)?;
+        let tag = &rest[..end];
+        let after = &rest[end + 1..];
+        if tag.trim_end().ends_with('/') {
+            return None;
+        }
+        if tag.is_empty() || tag.starts_with(char::is_whitespace) {
+            return Some(after);
+        }
+        rest = after;
+    }
+    None
+}
+
+fn parse_selections(inner: &str) -> Vec<SelectionOption> {
+    let mut out = Vec::new();
+    let mut rest = inner;
+    while out.len() < MAX_SELECTIONS {
+        let Some(i) = rest.find("<selection") else { break };
+        rest = &rest[i + 10..];
+        let Some(end) = end_of_tag(rest) else { break };
+        let tag = &rest[..end];
+        rest = &rest[end + 1..];
+        if !tag.is_empty() && !tag.starts_with(|c: char| c.is_whitespace() || c == '/') {
+            continue;
+        }
+        let Some(id) = attr(tag, "id").filter(|s| !s.is_empty()) else { continue };
+        let Some(content) = attr(tag, "content").filter(|s| !s.trim().is_empty()) else { continue };
+        out.push(SelectionOption { id, content });
+    }
+    out
+}
+
 /// Whether the notification asks Windows not to play a sound (`<audio silent="true"/>`).
 pub fn silent(xml: &str) -> bool {
     let mut rest = xml;
@@ -90,7 +284,7 @@ pub fn link(xml: &str) -> Option<String> {
     attr(tag, "launch").filter(|l| is_link(l))
 }
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
-fn is_link(s: &str) -> bool {
+pub fn is_link(s: &str) -> bool {
     let Some((scheme, _)) = s.split_once(':') else { return false };
     // One letter is a drive.
     let named = scheme.len() > 1 && scheme.starts_with(|c: char| c.is_ascii_alphabetic()) && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
@@ -236,6 +430,99 @@ mod tests {
         assert!(!silent(r#"<toast><audios silent="true"/></toast>"#));
         for x in ["", "<audio", "<audio silent="] {
             assert!(!silent(x), "{x}");
+        }
+    }
+
+    #[test]
+    fn reads_scenario() {
+        assert_eq!(scenario(r#"<toast scenario="incomingCall"><visual/></toast>"#), Scenario::IncomingCall);
+        assert_eq!(scenario(r#"<toast scenario='Alarm'><visual/></toast>"#), Scenario::Alarm);
+        assert_eq!(scenario(r#"<toast scenario="reminder"><visual/></toast>"#), Scenario::Reminder);
+        assert!(Scenario::IncomingCall.is_persistent());
+        assert!(Scenario::Alarm.is_persistent());
+        assert!(Scenario::Reminder.is_persistent());
+        assert!(!Scenario::Default.is_persistent());
+        assert_eq!(scenario(r#"<toast scenario="urgent"><visual/></toast>"#), Scenario::Default);
+        assert_eq!(scenario(r#"<toasts scenario="alarm"/>"#), Scenario::Default);
+        assert_eq!(scenario(""), Scenario::Default);
+    }
+
+    #[test]
+    fn reads_inputs_and_actions_with_limits_and_safety() {
+        let xml = r#"<toast><visual><text>Hi</text></visual><actions>
+            <input id="reply" type="text" title="Message" placeHolderContent="Type a reply" defaultInput="Ok"/>
+            <input id="snooze" type="selection" defaultInput="15" title="Snooze">
+                <selection id="5" content="5 min"/>
+                <selection id="15" content="15 min"/>
+            </input>
+            <action content="Send" arguments="action=reply" activationType="background" hint-inputId="reply"/>
+            <action content="Open" arguments="https://example.com" activationType="protocol"/>
+            <action content="Bad" arguments="file:///C:/Windows/cmd.exe" activationType="protocol"/>
+            <action content="Hidden" arguments="ctx" placement="contextMenu"/>
+            <action content="Dismiss" arguments="dismiss" activationType="system"/>
+            <action content="Dismiss2" arguments="" activationType="system:dismiss"/>
+            <action content="Unsupported" arguments="snooze" activationType="system"/>
+            <action content="Call" arguments="answer"/>
+        </actions></toast>"#;
+        let (inputs, acts) = actions(xml);
+        assert_eq!(inputs.len(), 2);
+        assert_eq!(inputs[0], Input { id: "reply".into(), title: Some("Message".into()), kind: InputKind::Text { placeholder: Some("Type a reply".into()), default_value: Some("Ok".into()) } });
+        assert_eq!(
+            inputs[1],
+            Input {
+                id: "snooze".into(),
+                title: Some("Snooze".into()),
+                kind: InputKind::Selection {
+                    default_id: Some("15".into()),
+                    options: vec![SelectionOption { id: "5".into(), content: "5 min".into() }, SelectionOption { id: "15".into(), content: "15 min".into() }],
+                }
+            }
+        );
+        assert_eq!(acts.len(), 5);
+        assert_eq!(acts[0], Action { content: "Send".into(), arguments: "action=reply".into(), activation: ActivationType::Background, input_id: Some("reply".into()) });
+        assert_eq!(acts[1], Action { content: "Open".into(), arguments: "https://example.com".into(), activation: ActivationType::Protocol, input_id: None });
+        assert_eq!(acts[2], Action { content: "Dismiss".into(), arguments: "dismiss".into(), activation: ActivationType::SystemDismiss, input_id: None });
+        assert_eq!(acts[3], Action { content: "Dismiss2".into(), arguments: "".into(), activation: ActivationType::SystemDismiss, input_id: None });
+        assert_eq!(acts[4], Action { content: "Call".into(), arguments: "answer".into(), activation: ActivationType::Foreground, input_id: None });
+    }
+
+    #[test]
+    fn caps_inputs_actions_and_selections() {
+        let mut xml = String::from("<toast><actions>");
+        for i in 0..8 {
+            xml.push_str(&format!(r#"<input id="t{i}" type="text"/>"#));
+        }
+        xml.push_str(r#"<input id="s" type="selection">"#);
+        for i in 0..40 {
+            xml.push_str(&format!(r#"<selection id="{i}" content="Opt {i}"/>"#));
+        }
+        xml.push_str("</input>");
+        for i in 0..8 {
+            xml.push_str(&format!(r#"<action content="Btn {i}" arguments="a{i}"/>"#));
+        }
+        xml.push_str("</actions></toast>");
+        let (inputs, acts) = actions(&xml);
+        assert_eq!(inputs.len(), 5);
+        assert_eq!(acts.len(), 5);
+
+        let sel_xml = {
+            let mut s = String::from(r#"<toast><actions><input id="s" type="selection">"#);
+            for i in 0..40 {
+                s.push_str(&format!(r#"<selection id="{i}" content="Opt {i}"/>"#));
+            }
+            s.push_str("</input></actions></toast>");
+            s
+        };
+        let (sel_inputs, _) = actions(&sel_xml);
+        let InputKind::Selection { options, .. } = &sel_inputs[0].kind else { panic!("expected selection") };
+        assert_eq!(options.len(), 32);
+    }
+
+    #[test]
+    fn malformed_actions_are_safe() {
+        for x in ["", "<actions/>", "<actions>", "<toast><actions><input id='x' type='selection'></input><action content=''/></actions></toast>"] {
+            let (i, a) = actions(x);
+            assert!(i.is_empty() && a.is_empty(), "{x}");
         }
     }
 }

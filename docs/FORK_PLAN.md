@@ -12,9 +12,10 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 | Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
 | Tag chính thức | `v0.6.0` (commit `f8599a8`) |
 | Commit gốc ngay trước bản local | `f8599a8` — *Version 0.6.0* |
-| Nhánh làm việc local | `main` *(đã merge `merge/upstream-v0.6.0` tại `b6e7f77`, tag `v0.6.0` trên `origin` tại `b6e7f77`, cập nhật `CHANGELOG.md` tại `51c7681`)* |
+| Nhánh làm việc local | `main` *(đã merge `merge/upstream-v0.6.0` tại `b6e7f77`, tag `v0.6.0` trên `origin` tại `b6e7f77`, cập nhật `CHANGELOG.md` tại `51c7681`, tag `v0.6.1` trên `origin` tại `c4dbb28`)* |
 | Các commit local trước merge (`54532c4..59a2ad1`) | `e5517fb`, `a9bed72`, `ae593f2`, `fc391a6`, `efec6ce`, `e0705b0`, `74c33fd`, `59a2ad1` |
 | Tổng thay đổi gốc trước merge (`54532c4..59a2ad1`) | `70 files changed` |
+| Tổng thay đổi từ upstream `v0.6.0` (`f8599a8..HEAD`) | `91 files changed, 9749 insertions(+), 8971 deletions(-)` *(chưa tính chỉnh sửa hiện tại trên `docs/FORK_PLAN.md`)* |
 
 **Lịch sử commit local:**
 - `e5517fb` — *Add Windows 11 25H2-style Start menu, Antigravity usage, and local tweaks*
@@ -34,7 +35,8 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 - `0a20f4a` — *Remove duplicate pinned apps toggle in settings*: xóa công tắc `Always show all pinned apps` bị lặp trong `settings.rs`.
 - `fd8ac4f` — *Restore v0.6.0 Start button 90-degree rotation animation*: khôi phục `Page::turned` / `Page::turn()` trong `surface.rs` và gọi lại trên `Island::Apps` trong `overlay.rs` để logo 4 ô Start xoay 90° quanh tâm bằng spring `motion.panel()` khi mở/đóng Start menu giống bản gốc `v0.6.0`.
 - `4acb3b7` — *Keep WinDrift above pinned-on-top windows while preserving auto-hide*: bắt `WM_WINDOWPOSCHANGED` (`Ev::ZOrder`, chặn tự kích hoạt bằng cờ `RAISING`), thêm `win::obscured()` duyệt `GW_HWNDPREV` bỏ qua cửa sổ ẩn/cloaked/rỗng của app khác, thêm `RaiseGuard` + `Tick::Raise` chống ping-pong CPU và gọi `raise()` khi mở `open` / `open_soft` / `open_menu` / `Change::Foreground` / `ACTIVATED` (vẫn giữ nguyên auto-hide `Hide::Always`/`Hide::Covered`, game fullscreen và menu chuột phải tray).
-- *(commit tiếp theo)* — *Track EVENT_OBJECT_REORDER and window bands to stay above TaskBarHero*: chuyển sang hook `EVENT_OBJECT_REORDER` toàn hệ thống trong `wins.rs`, lọc `win::obscured()` theo `GetWindowBand` (bỏ qua cửa sổ hệ thống `band=16` `ThumbnailDeviceHelperWnd`, cửa sổ `1×1`, không giao cắt, `Shell_TrayWnd`), nâng ngay không qua cooldown và duy trì `Tick::Raise` `100ms` khi có panel/menu đang mở (tự tắt hoàn toàn khi đóng để giữ 0% CPU lúc nhàn rỗi).
+- `f029ca0` — *Track EVENT_OBJECT_REORDER and window bands to stay above TaskBarHero*: chuyển sang hook `EVENT_OBJECT_REORDER` toàn hệ thống trong `wins.rs`, lọc `win::obscured()` theo `GetWindowBand` (bỏ qua cửa sổ hệ thống `band=16` `ThumbnailDeviceHelperWnd`, cửa sổ `1×1`, không giao cắt, `Shell_TrayWnd`), nâng ngay không qua cooldown và duy trì `Tick::Raise` `100ms` khi có panel/menu đang mở (tự tắt hoàn toàn khi đóng để giữ 0% CPU lúc nhàn rỗi).
+- `c4dbb28` *(tag `v0.6.1`)* — *Release v0.6.1: clipboard text transforms, notification replies, and swipe-to-dismiss*: bổ sung `crates/core/src/clip_fix.rs` (12 phép biến đổi chia 3 nhóm, nút **Biến đổi** + submenu chuột phải + `Ctrl+T`), mở rộng `toast.rs` & `notify.rs` (`scenario`, `<input type="text"|"selection">`, `<action>`, tra cứu `ToastActivatorCLSID` an toàn & `Cmd::Invoke` qua `INotificationActivationCallback` / `Launcher::LaunchUriAsync`), giao diện nút hành động/trả lời nhanh trên Pill (`What::Note(id)`) và Home → Thông báo (nới chiều cao danh sách `186px → 250px`), và kéo vuốt chuột trên Pill về phía mép dock (xuống ở Bottom / lên ở Top) để đóng thông báo.
 
 > **Lưu ý git:** Repo local đã cấu hình remote `upstream` (`https://github.com/fursonek/smooth.git`). Khi cần kéo bản mới từ repo chính thức, chạy bước 2 ở [Mục 3](#3-quy-trình-so-sánh--merge-khi-bản-chính-thức-cập-nhật).
 
@@ -137,22 +139,36 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 14. **Cấu hình, build & repo**
     - Bổ sung Windows feature cần thiết trong `Cargo.toml`, bỏ qua `/graphify-out/` trong `.gitignore`, cập nhật CI/release workflows cho tên binary `windrift.exe`.
     - Tích hợp ký số **SignPath Foundation** có điều kiện trong `.github/workflows/release.yml` (tự chạy khi `vars.SIGNPATH_ORGANIZATION_ID` được cấu hình, tính `SHA256SUMS.txt` và `actions/attest@v4` **sau khi ký**), thêm chính sách bảo mật & Code Signing Policy tại `SECURITY.md` *(mới)* và mục **Code Signing** trong `README.md`.
-    - **File chính:** `Cargo.toml`, `.gitignore`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `SECURITY.md` *(mới)*, `README.md`.
+    - Xóa `.github/announce.py` và `docs/images/discord.webp` không còn dùng từ upstream.
+    - **File chính:** `Cargo.toml`, `Cargo.lock`, `.gitignore`, `.github/announce.py` *(xóa)*, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `CHANGELOG.md`, `SECURITY.md` *(mới)*, `README.md`.
+
+15. **Biến đổi văn bản nhanh trong Clipboard (`Win+V`)** *(v0.6.1)*
+    - Bổ sung module thuần Rust `crates/core/src/clip_fix.rs` với 12 phép biến đổi chia 3 nhóm: Định dạng JSON / Thu gọn JSON (giữ nguyên thứ tự key và định dạng số, báo lỗi dòng/cột rõ ràng), Base64 encode/decode (hỗ trợ URL-safe và bỏ qua whitespace), URL encode/decode, Trim khoảng trắng thừa, CHỮ HOA, chữ thường, Viết Hoa Đầu Từ, Sắp xếp dòng theo tiếng Việt không dấu, và Xóa dòng trùng.
+    - Nguyên tắc an toàn: không bao giờ ghi đè làm hỏng bản gốc khi dữ liệu không hợp lệ (trả lỗi rõ ràng `en`/`vi`, giữ nguyên lịch sử và tạo mục mới lên đầu khi thành công).
+    - Giao diện: nút **Biến đổi** và phím tắt `Ctrl+T` trong Clipboard, cùng submenu chuột phải `Menu::StashTransform`.
+    - **File chính:** `crates/core/src/clip_fix.rs` *(mới)*, `crates/core/src/lib.rs`, `crates/core/src/lang/vi.txt`, `crates/shell/src/acts.rs`, `crates/shell/src/clips.rs`, `crates/shell/src/views/clips.rs`, `crates/shell/src/views/menu.rs`.
+
+16. **Trả lời tin nhắn nhanh, nút hành động, giữ cố định `scenario` & vuốt đóng trên thông báo** *(v0.6.1)*
+    - **Core:** mở rộng parser XML đọc thuộc tính `scenario` (`incomingCall` | `alarm` | `reminder`) và `<actions>` gồm `<input type="text">`, `<input type="selection">` (tối đa 32 lựa chọn), và các `<action>` kèm `activationType` (`foreground` / `background` / `protocol` / `system` `dismiss` / `system:dismiss`) và `hint-inputId` (tối đa 5 input, 5 nút, bỏ `placement="contextMenu"`).
+    - **Platform:** tra cứu `ToastActivatorCLSID` theo thứ tự registry `CustomActivator` → `shell:AppsFolder\<AUMID>` (`PKEY_AppUserModel_ToastActivatorCLSID`) → `AppxManifest.xml` (chỉ tin đăng ký từ Windows, không tin XML toast), thêm lệnh `Cmd::Invoke` gọi `INotificationActivationCallback::Activate` kèm `NOTIFICATION_USER_INPUT_DATA` (hoặc `Launcher::LaunchUriAsync` cho `protocol`).
+    - **UI (Pill & Home panel):** hiển thị tối đa 2 nút hành động gọn trực tiếp trên Pill (hoặc `⋯` mở panel nổi `What::Note(id)`), dropdown `Menu::NoteSelect`, nút *Dismiss* theo `system:dismiss`, và khung trả lời mở rộng ngay trong thẻ tại Home → Thông báo (tự nới chiều cao danh sách từ `186px` lên `250px`).
+    - **Giữ cố định & vuốt đóng:** thông báo `incomingCall` / `alarm` / `reminder` được giữ cố định trên Pill cho tới khi người dùng bấm xử lý hoặc đóng (vẫn tôn trọng DND, Focus timer và game fullscreen), kèm thao tác kéo vuốt chuột trên Pill về phía mép dock (xuống ở Bottom / lên ở Top) để đóng nhanh.
+    - **File chính:** `Cargo.toml`, `Cargo.lock`, `crates/core/src/toast.rs`, `crates/core/src/lang/vi.txt`, `crates/platform/examples/probe.rs`, `crates/platform/src/notify.rs`, `crates/shell/src/acts.rs`, `crates/shell/src/app.rs`, `crates/shell/src/input.rs`, `crates/shell/src/overlay.rs`, `crates/shell/src/render.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/views/mod.rs`.
 
 ### Danh sách đầy đủ file thay đổi
 
 | Crate / Khu vực | File | Mức độ conflict dự kiến |
 |---|---|---|
-| Repo & CI | `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Cargo.toml`, `README.md`, `SECURITY.md` *(mới)* | Trung bình ở `Cargo.toml`, `README.md` |
+| Repo & CI | `.github/announce.py` *(xóa)*, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `.gitignore`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Cargo.lock`, `Cargo.toml`, `README.md`, `SECURITY.md` *(mới)* | Trung bình ở `Cargo.toml`, `README.md` |
 | `smooth-compose` | `painter.rs` | Thấp |
-| `smooth-core` | `config.rs`, `lang/vi.txt`, `i18n.rs` *(đã xóa `pl.txt` và 14 ngôn ngữ khác)* | **Cao** |
-| `smooth-core` | `codes.rs`, `edit.rs`, `lib.rs`, `quickadd.rs`, `release.rs`, `search.rs`, `start.rs` *(mới)*, `stash.rs`, `store.rs`, `toast.rs`, `usage.rs`, `tests/garbage.rs` | Trung bình (trừ `start.rs`) |
+| `smooth-core` | `config.rs`, `lang/vi.txt`, `i18n.rs` *(đã xóa `pl.txt` và 13 ngôn ngữ khác: `cs`, `de`, `es`, `fr`, `hu`, `it`, `ja`, `ko`, `pt`, `ru`, `tr`, `zh-cn`, `zh-tw`)* | **Cao** |
+| `smooth-core` | `clip_fix.rs` *(mới)*, `codes.rs`, `edit.rs`, `lib.rs`, `quickadd.rs`, `release.rs`, `search.rs`, `start.rs` *(mới)*, `stash.rs`, `store.rs`, `toast.rs`, `usage.rs`, `tests/garbage.rs` | Trung bình (trừ `clip_fix.rs`, `start.rs`) |
 | `smooth-motion` | `lib.rs` | Thấp |
-| `smooth-platform` | `apps.rs`, `jumplist.rs` *(mới)*, `key_hook.rs` *(mới)*, `keys.rs`, `lib.rs`, `notify.rs`, `tray.rs`, `util.rs`, `wins.rs` | **Cao** ở `keys.rs`, `notify.rs` (thấp ở file mới) |
+| `smooth-platform` | `apps.rs`, `jumplist.rs` *(mới)*, `key_hook.rs` *(mới)*, `keys.rs`, `lib.rs`, `notify.rs`, `tray.rs`, `util.rs`, `wins.rs`, `examples/probe.rs` | **Cao** ở `keys.rs`, `notify.rs`, `tray.rs` (thấp ở file mới) |
 | `smooth-shell` (build & res) | `Cargo.toml`, `build.rs`, `res/smooth.ico` *(xóa)*, `res/windrift.ico` *(mới)*, `res/windrift.manifest` *(đổi tên từ `smooth.manifest`)* | Trung bình |
 | `smooth-shell` | `acts.rs`, `app.rs`, `clips.rs`, `guard.rs`, `input.rs`, `install.rs`, `jobs.rs`, `layout.rs`, `main.rs`, `overlay.rs`, `render.rs`, `search.rs`, `state.rs`, `surface.rs`, `ui.rs`, `uia.rs`, `update.rs`, `win.rs` | **Cao** ở `acts.rs`, `app.rs`, `input.rs`, `surface.rs` |
-| `smooth-shell/views` | `bar.rs`, `clips.rs`, `home.rs`, `menu.rs`, `mod.rs`, `quick.rs`, `settings.rs`, `start.rs`, `switcher.rs`, `welcome.rs`, `widgets.rs` | **Cao** ở `bar.rs`, `settings.rs`, `start.rs` |
-| Tài liệu & ảnh | `docs/images/banner.webp` *(xóa)*, `docs/images/dark.jpg`, `docs/images/light.jpg`, `docs/FORK_PLAN.md` *(tạo lại / cập nhật)* | Thấp |
+| `smooth-shell/views` | `bar.rs`, `clips.rs`, `home.rs`, `menu.rs`, `mod.rs`, `quick.rs`, `settings.rs`, `start.rs`, `switcher.rs`, `welcome.rs`, `widgets.rs` | **Cao** ở `bar.rs`, `home.rs`, `menu.rs`, `settings.rs`, `start.rs` |
+| Tài liệu & ảnh | `docs/images/banner.webp` *(xóa)*, `docs/images/discord.webp` *(xóa)*, `docs/images/dark.jpg`, `docs/images/light.jpg`, `docs/FORK_PLAN.md` *(tạo lại / cập nhật)* | Thấp |
 
 ---
 
@@ -208,3 +224,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 ### [ ] Ký cục bộ cho dev build & tài liệu giảm False Positive (Microsoft WDSI)
 
 - Chốt mục tiêu trước khi thêm script ký tự động cục bộ (`signtool.exe` / self-signed cert) và hướng dẫn nộp mẫu giảm false positive lên Microsoft Security Intelligence (WDSI).
+
+### [ ] (Chỗ trống cho các ý tưởng tiếp theo)
+
+- *Thêm mục mới tại đây khi phát sinh.*

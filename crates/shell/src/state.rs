@@ -29,6 +29,8 @@ pub enum What {
     Code,
     /// What was copied, to choose from.
     Clips,
+    /// Interactive quick reply / action card opened from a notification on the pill.
+    Note(u32),
     /// The screenshot that was just taken.
     Shot,
     /// A new version, and what is new in it.
@@ -73,6 +75,10 @@ pub enum Menu {
     /// The languages to choose from.
     Language,
     Stash(u64),
+    /// Quick text transforms for a copied text item.
+    StashTransform(u64),
+    /// Dropdown options for `<input type="selection">` on a notification.
+    NoteSelect(u32, String),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
     /// Right-click context menus for status island icons.
@@ -126,6 +132,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Inline text inputs inside a notification card or `What::Note` panel (0..5).
+    NoteInput(u8),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -198,6 +206,7 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    StashTransform(u64, smooth_core::clip_fix::Transform),
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
@@ -207,6 +216,9 @@ pub enum Act {
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
+    NoteExpand(u32),
+    NoteAction(u32, usize),
+    NotePick(u32, String, String),
     NotesClear,
     CopyCode,
     Day(Date),
@@ -282,13 +294,24 @@ impl Timer {
     }
 }
 
-/// Something the pill says for a few seconds.
+/// Something the pill says for a few seconds, or keeps until acted on (`until: None`).
 #[derive(Clone, Debug)]
 pub struct Toast {
     pub note: os::notify::Note,
-    pub until: Instant,
+    pub until: Option<Instant>,
     /// Where a click leads.
     pub to: To,
+}
+impl Toast {
+    pub fn is_persistent(&self) -> bool {
+        self.until.is_none()
+    }
+    pub fn active(&self, now: Instant) -> bool {
+        self.until.is_none_or(|t| t > now)
+    }
+    pub fn expired(&self, now: Instant) -> bool {
+        self.until.is_some_and(|t| t <= now)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum To {
@@ -412,6 +435,10 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    /// Notification currently expanded for inline reply/actions in Home or open in `What::Note`.
+    pub note_open: Option<u32>,
+    /// Chosen option IDs for notification `<input type="selection">` controls.
+    pub note_selections: HashMap<(u32, String), String>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -508,6 +535,8 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            note_open: None,
+            note_selections: Default::default(),
             code: None,
             shot: None,
             volume_until: None,
@@ -643,17 +672,33 @@ impl State {
             own
         }
     }
+    /// Find a notification by id across the live list and the active pill toast.
+    pub fn find_note(&self, id: u32) -> Option<&os::notify::Note> {
+        self.notes.iter().find(|n| n.id == id).or_else(|| self.toast.as_ref().map(|t| &t.note).filter(|n| n.id == id))
+    }
+    /// Selected option id for a `<input type="selection">` input, falling back to its default or first option.
+    pub fn note_selection<'a>(&'a self, note: &'a os::notify::Note, input_id: &str) -> Option<&'a str> {
+        if let Some(chosen) = self.note_selections.get(&(note.id, input_id.to_string())) {
+            return Some(chosen.as_str());
+        }
+        let inp = note.inputs.iter().find(|i| i.id == input_id)?;
+        let smooth_core::toast::InputKind::Selection { default_id, options } = &inp.kind else { return None };
+        default_id.as_deref().filter(|d| options.iter().any(|o| o.id == *d)).or_else(|| options.first().map(|o| o.id.as_str()))
+    }
     pub fn pill(&self) -> Pill {
         use smooth_core::config::PillMode;
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
+        let toast_persistent = self.toast.as_ref().is_some_and(Toast::is_persistent);
+        let toast_until = self.toast.as_ref().and_then(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if shot.is_some() && shot > toast {
+        } else if toast_persistent {
+            Pill::Toast
+        } else if shot.is_some() && shot > toast_until {
             // Of these two whichever came last.
             Pill::Shot
-        } else if toast.is_some() {
+        } else if toast_until.is_some() {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
@@ -822,5 +867,34 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+
+    #[test]
+    fn persistent_toast_stays_over_shot_until_dismissed() {
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Config::default(), look);
+        let soon = Instant::now() + Duration::from_secs(10);
+        st.shot = Some(Shot { id: 1, until: soon, away: false });
+        st.toast = Some(Toast {
+            note: os::notify::Note {
+                id: 9,
+                app: "Clock".into(),
+                aumid: "clock".into(),
+                title: "Alarm".into(),
+                body: "Wake up".into(),
+                at: 0,
+                face: None,
+                link: None,
+                silent: false,
+                scenario: smooth_core::toast::Scenario::Alarm,
+                inputs: vec![],
+                actions: vec![],
+            },
+            until: None,
+            to: To::Sender,
+        });
+        assert_eq!(st.pill(), Pill::Toast);
+        st.volume_until = Some(soon);
+        assert_eq!(st.pill(), Pill::Volume);
     }
 }

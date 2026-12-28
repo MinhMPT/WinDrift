@@ -560,7 +560,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().map(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().and_then(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -617,7 +617,7 @@ impl App {
             }
             Tick::Pill => {
                 let now = Instant::now();
-                if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
+                if self.st.toast.as_ref().is_some_and(|t| t.expired(now)) {
                     self.st.toast = None;
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
@@ -1661,7 +1661,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.active(now)) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1838,6 +1838,13 @@ impl App {
                 }
             }
             What::Clips => self.open_clips(),
+            What::Note(id) => {
+                if self.st.note_open != Some(*id) {
+                    self.prepare_note_inputs(*id);
+                } else if let Some(idx) = self.st.find_note(*id).and_then(|n| n.inputs.iter().position(|i| matches!(i.kind, smooth_core::toast::InputKind::Text { .. }))) {
+                    self.set_field(Some(Field::NoteInput(idx as u8)));
+                }
+            }
             What::Home => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
@@ -1985,9 +1992,44 @@ impl App {
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
+                if let Some(t) = &self.st.toast {
+                    if t.is_persistent() && t.note.id != 0 && !notes.iter().any(|n| n.id == t.note.id) {
+                        self.st.toast = None;
+                    }
+                }
+                let toast_id = self.st.toast.as_ref().map(|t| t.note.id);
+                self.st.note_selections.retain(|(nid, _), _| notes.iter().any(|n| n.id == *nid) || toast_id == Some(*nid));
+                if let Some(What::Note(id)) = self.panel().cloned() {
+                    if self.st.find_note(id).is_none() {
+                        self.close(false);
+                    }
+                } else if self.st.note_open.is_some_and(|id| !notes.iter().any(|n| n.id == id)) {
+                    self.st.note_open = None;
+                    if matches!(self.st.field, Some(Field::NoteInput(_))) {
+                        self.set_field(None);
+                    }
+                }
                 let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n, true);
+                }
+            }
+            notify::Event::Invoked { id, ok, error } => {
+                if ok {
+                    if self.st.note_open == Some(id) {
+                        for i in 0..5u8 {
+                            self.st.drafts.remove(&Field::NoteInput(i));
+                        }
+                        self.st.note_open = None;
+                    }
+                    self.dismiss(id);
+                } else {
+                    let detail = match error.as_deref() {
+                        Some("no_clsid") => tr("This app does not support quick actions"),
+                        Some(msg) => msg,
+                        None => "",
+                    };
+                    self.say(tr("Could not run notification action"), detail);
                 }
             }
         }
@@ -2020,8 +2062,9 @@ impl App {
         }
         let windows_played = from_windows && !notify::windows_silenced();
         self.chime(n.silent, windows_played);
+        let persistent = n.scenario.is_persistent();
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-        if self.st.cfg.alerts.codes {
+        if !persistent && self.st.cfg.alerts.codes {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });
@@ -2030,15 +2073,33 @@ impl App {
                 return;
             }
         }
-        if self.st.cfg.alerts.in_pill && !self.quiet() {
-            self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
+        if self.st.cfg.alerts.in_pill && !self.quiet() && (!persistent || !self.game) {
+            if !persistent && self.st.toast.as_ref().is_some_and(Toast::is_persistent) {
+                return;
+            }
+            self.st.toast = Some(Toast { note: n, until: (!persistent).then(|| Instant::now() + secs), to: To::Sender });
             self.dirty |= topic::NOTES;
         }
     }
     /// A message of our own.
     pub fn say(&mut self, title: &str, body: &str) {
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, silent: false };
-        self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
+        let n = notify::Note {
+            id: 0,
+            app: smooth_core::APP.into(),
+            aumid: String::new(),
+            title: title.into(),
+            body: body.into(),
+            at: util::now(),
+            face: None,
+            link: None,
+            silent: false,
+            scenario: smooth_core::toast::Scenario::Default,
+            inputs: vec![],
+            actions: vec![],
+        };
+        if !self.st.toast.as_ref().is_some_and(Toast::is_persistent) {
+            self.st.toast = Some(Toast { note: n, until: Some(Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64)), to: To::Sender });
+        }
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
     }
@@ -2123,7 +2184,23 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, silent: false }, false);
+                    self.toast(
+                        notify::Note {
+                            id: 0,
+                            app,
+                            aumid: id,
+                            title,
+                            body,
+                            at: util::now(),
+                            face: None,
+                            link: None,
+                            silent: false,
+                            scenario: smooth_core::toast::Scenario::Default,
+                            inputs: vec![],
+                            actions: vec![],
+                        },
+                        false,
+                    );
                 }
             }
         }
@@ -2217,7 +2294,7 @@ impl App {
         self.chime(false, false);
         if let Some(t) = &mut self.st.toast {
             t.to = To::Update;
-            t.until += Duration::from_secs(6);
+            t.until = t.until.map(|u| u + Duration::from_secs(6));
         }
     }
     pub fn look_for_update(&mut self) {

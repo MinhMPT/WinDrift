@@ -11,6 +11,62 @@ use smooth_core::{rect, Rect};
 const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 const LIST: f32 = 186.0;
+const LIST_EXPANDED: f32 = 250.0;
+const NOTE_PANEL_W: f32 = 400.0;
+const NOTE_BASE_H: f32 = 62.0;
+
+fn list_height(st: &State) -> f32 {
+    if tab(st) == Some(Tab::Notes) && st.note_open.is_some_and(|id| st.notes.iter().any(|n| n.id == id)) {
+        LIST_EXPANDED
+    } else {
+        LIST
+    }
+}
+
+fn action_label(a: &smooth_core::toast::Action) -> String {
+    if !a.content.trim().is_empty() {
+        a.content.trim().to_string()
+    } else if a.activation == smooth_core::toast::ActivationType::SystemDismiss {
+        tr("Dismiss").to_string()
+    } else {
+        tr("Send").to_string()
+    }
+}
+
+fn inputs_height(n: &smooth_platform::notify::Note) -> f32 {
+    n.inputs.iter().map(|inp| 38.0 + if inp.title.is_some() { 18.0 } else { 0.0 }).sum()
+}
+
+fn actions_row_height(ui_w: f32, actions: &[smooth_core::toast::Action]) -> f32 {
+    if actions.is_empty() {
+        return 0.0;
+    }
+    if actions.len() > 3 && ui_w < 430.0 {
+        68.0
+    } else {
+        34.0
+    }
+}
+
+fn note_height(st: &State, n: &smooth_platform::notify::Note) -> f32 {
+    if n.inputs.is_empty() && n.actions.is_empty() {
+        return NOTE_BASE_H;
+    }
+    if st.note_open == Some(n.id) {
+        let inp_h = inputs_height(n);
+        let act_h = if n.actions.is_empty() { 0.0 } else { actions_row_height(W - PAD * 2.0 - 16.0, &n.actions) };
+        NOTE_BASE_H + inp_h + act_h + 10.0
+    } else {
+        NOTE_BASE_H + 34.0
+    }
+}
+
+fn body_height(st: &State, on: Tab) -> f32 {
+    match on {
+        Tab::Notes => st.notes.iter().map(|n| note_height(st, n)).sum(),
+        _ => rows(st, on) as f32 * row_height(on),
+    }
+}
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
@@ -48,7 +104,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 52.0 + 10.0;
     }
     if tab(st).is_some() {
-        y += 36.0 + 10.0 + LIST + 10.0;
+        y += 36.0 + 10.0 + list_height(st) + 10.0;
     }
     if h.calendar {
         y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
@@ -100,7 +156,7 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        let mut list = a.cut_top(list_height(st));
         a.cut_top(10.0);
         if on == Tab::Todo {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
@@ -134,7 +190,7 @@ pub fn draw(ui: &mut Ui) {
                 }
                 Tab::Todo => {}
             }
-            ui.out.body = Some((list, rows as f32 * row_height(on)));
+            ui.out.body = Some((list, body_height(st, on)));
         }
     }
     if h.calendar {
@@ -345,19 +401,162 @@ pub fn body(ui: &mut Ui) {
         }
         Tab::Notes => {
             for n in &st.notes {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let nh = note_height(st, n);
+                let mut card = a.cut_top(nh);
+                let mut top = card.cut_top(NOTE_BASE_H);
+                let hit = rect(top.x, top.y + 1.0, top.w, NOTE_BASE_H - 2.0);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
-                r.cut_left(8.0);
-                ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0, 600, c.text);
+                top.cut_left(8.0);
+                let avatar = top.cut_left(34.0).center(32.0, 32.0);
+                ui.sender(n, avatar);
+                if n.scenario.is_persistent() {
+                    ui.p.circle(avatar.right() - 1.0, avatar.y + 1.0, 4.0, c.accent);
+                }
+                top.cut_left(10.0);
+                ui.icon_button(top.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+                ui.right(&ago(st, n.at), rect(top.right() - 60.0, top.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+                ui.text(&n.title, rect(top.x, top.y + 6.0, top.w - 64.0, 20.0), 13.0, 600, c.text);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                ui.p.text(&body, rect(top.x, top.y + 25.0, top.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+
+                if n.inputs.is_empty() && n.actions.is_empty() {
+                    continue;
+                }
+                let mut extra = card.inset(10.0, 0.0);
+                extra.cut_left(42.0);
+                if st.note_open == Some(n.id) {
+                    draw_note_inputs(ui, n, &mut extra);
+                    if !n.actions.is_empty() {
+                        draw_note_actions(ui, n, &mut extra);
+                    }
+                } else {
+                    let row = extra.cut_top(28.0);
+                    draw_note_collapsed_buttons(ui, n, row);
+                }
             }
         }
+    }
+}
+
+fn draw_note_inputs(ui: &mut Ui, n: &smooth_platform::notify::Note, a: &mut Rect) {
+    use smooth_core::toast::InputKind;
+    let c = ui.c;
+    for (idx, inp) in n.inputs.iter().enumerate() {
+        if let Some(title) = &inp.title {
+            ui.text(title, a.cut_top(18.0), 11.5, 600, c.dim);
+        }
+        let r = a.cut_top(32.0);
+        a.cut_top(6.0);
+        match &inp.kind {
+            InputKind::Text { placeholder, .. } => {
+                let ph = placeholder.as_deref().unwrap_or_else(|| tr("Reply…"));
+                ui.field(r, Field::NoteInput(idx as u8), ph, None, 13.0);
+            }
+            InputKind::Selection { options, .. } => {
+                let chosen_id = ui.st.note_selection(n, &inp.id);
+                let label = options.iter().find(|o| Some(o.id.as_str()) == chosen_id).or_else(|| options.first()).map_or("", |o| o.content.as_str());
+                ui.p.fill(r, 10.0, c.well);
+                let mut inner = r.inset(12.0, 0.0);
+                ui.p.icon(g::DOWN, inner.cut_right(16.0), 10.0, c.dim);
+                inner.cut_right(6.0);
+                ui.text(label, inner, 12.5, 400, c.text);
+                ui.spot(r, label, 10.0, Act::Open(What::Menu(Menu::NoteSelect(n.id, inp.id.clone()))));
+            }
+        }
+    }
+}
+
+fn draw_note_actions(ui: &mut Ui, n: &smooth_platform::notify::Note, a: &mut Rect) {
+    use smooth_core::toast::ActivationType;
+    let has_text = n.inputs.iter().any(|i| matches!(i.kind, smooth_core::toast::InputKind::Text { .. }));
+    let primary_idx = n.actions.iter().position(|act| has_text && act.input_id.is_some()).or_else(|| n.actions.iter().position(|act| act.activation != ActivationType::SystemDismiss));
+    let mut x = a.x;
+    let mut y = a.y;
+    let row_h = 28.0;
+    let gap = 6.0;
+    for (idx, act) in n.actions.iter().enumerate() {
+        let label = action_label(act);
+        let bw = (ui.p.measure(&label, 12.0, 600) + 22.0).clamp(56.0, a.w.min(180.0)).ceil();
+        if x > a.x && x + bw > a.right() {
+            x = a.x;
+            y += row_h + 6.0;
+        }
+        let kind = if primary_idx == Some(idx) { Kind::Primary } else { Kind::Normal };
+        ui.button(rect(x, y, bw, row_h), None, &label, kind, Act::NoteAction(n.id, idx));
+        x += bw + gap;
+    }
+}
+
+fn draw_note_collapsed_buttons(ui: &mut Ui, n: &smooth_platform::notify::Note, mut row: Rect) {
+    use smooth_core::toast::InputKind;
+    let has_text = n.inputs.iter().any(|i| matches!(i.kind, InputKind::Text { .. }));
+    let has_sel = n.inputs.iter().any(|i| matches!(i.kind, InputKind::Selection { .. }));
+    if has_text || has_sel {
+        let label = if has_text { tr("Reply") } else { tr("Options") };
+        let bw = (ui.p.measure(label, 12.0, 600) + 22.0).clamp(60.0, 120.0).ceil();
+        ui.button(row.cut_left(bw), None, label, Kind::Primary, Act::NoteExpand(n.id));
+        row.cut_left(6.0);
+    }
+    let mut used = 0;
+    for (idx, act) in n.actions.iter().enumerate() {
+        if has_text && act.input_id.is_some() {
+            continue;
+        }
+        if used >= 2 {
+            break;
+        }
+        let label = action_label(act);
+        let bw = (ui.p.measure(&label, 12.0, 600) + 20.0).clamp(52.0, 120.0).ceil();
+        if bw > row.w {
+            break;
+        }
+        let kind = if !has_text && !has_sel && used == 0 && n.scenario.is_persistent() { Kind::Primary } else { Kind::Normal };
+        ui.button(row.cut_left(bw), None, &label, kind, Act::NoteAction(n.id, idx));
+        row.cut_left(6.0);
+        used += 1;
+    }
+}
+
+pub fn note_panel_size(st: &State, sh: &smooth_compose::painter::Shared, ctx: Ctx, id: u32) -> (f32, f32) {
+    let w = NOTE_PANEL_W.min(ctx.w - 24.0);
+    let Some(n) = st.find_note(id) else { return (w, 120.0) };
+    let inner_w = w - PAD * 2.0;
+    let body_h = if n.body.is_empty() { 0.0 } else { sh.measure(&n.body, 12.5, 400, Some(inner_w)).1.clamp(18.0, 84.0) + 8.0 };
+    let h = PAD + 36.0 + 10.0 + 22.0 + body_h + inputs_height(n) + actions_row_height(inner_w, &n.actions) + PAD;
+    (w, h.min(ctx.h - 24.0))
+}
+
+pub fn note_panel_draw(ui: &mut Ui, id: u32) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(n) = st.find_note(id) else {
+        return ui.empty(ui.p.area(), g::BELL, tr("No notifications"), "");
+    };
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut head = a.cut_top(36.0);
+    let avatar = head.cut_left(34.0).center(32.0, 32.0);
+    ui.sender(n, avatar);
+    if n.scenario.is_persistent() {
+        ui.p.circle(avatar.right() - 1.0, avatar.y + 1.0, 4.0, c.accent);
+    }
+    head.cut_left(10.0);
+    ui.icon_button(head.cut_right(28.0).center(26.0, 26.0), g::CLOSE, tr("Close"), Act::Close);
+    head.cut_right(4.0);
+    ui.icon_button(head.cut_right(28.0).center(26.0, 26.0), g::DELETE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    ui.text(&n.app, rect(head.x, head.y + 2.0, head.w, 18.0), 13.0, 600, c.text);
+    ui.text(&ago(st, n.at), rect(head.x, head.y + 19.0, head.w, 16.0), 11.5, 400, c.faint);
+    a.cut_top(10.0);
+
+    if !n.title.is_empty() {
+        ui.text(&n.title, a.cut_top(22.0), 14.0, 600, c.text);
+    }
+    if !n.body.is_empty() {
+        let bh = ui.p.shared().measure(&n.body, 12.5, 400, Some(a.w)).1.clamp(18.0, 84.0);
+        ui.para(&n.body, a.cut_top(bh), 12.5, c.dim);
+        a.cut_top(8.0);
+    }
+    draw_note_inputs(ui, n, &mut a);
+    if !n.actions.is_empty() {
+        draw_note_actions(ui, n, &mut a);
     }
 }
 
@@ -508,7 +707,20 @@ mod tests {
 
         // Non-empty Notes puts Clear everything above the scrollable body, not inside it.
         st.tab = Tab::Notes;
-        st.notes.push(smooth_platform::notify::Note { id: 1, app: "Mail".into(), aumid: "mail".into(), title: "Hi".into(), body: "Body".into(), at: 0, face: None, link: None, silent: false });
+        st.notes.push(smooth_platform::notify::Note {
+            id: 1,
+            app: "Mail".into(),
+            aumid: "mail".into(),
+            title: "Hi".into(),
+            body: "Body".into(),
+            at: 0,
+            face: None,
+            link: None,
+            silent: false,
+            scenario: smooth_core::toast::Scenario::Default,
+            inputs: vec![],
+            actions: vec![],
+        });
         let (chrome, body_out) = paint(&st);
         let (body_r, _) = chrome.body.unwrap();
         let clear = chrome.spots.iter().find(|s| matches!(s.act, Act::NotesClear)).expect("notes clear button must be fixed in draw()");
@@ -525,5 +737,32 @@ mod tests {
         assert!((more.r.y - clear.r.y).abs() < 0.5, "both stash buttons share one row");
         assert!(more.r.bottom() <= body_r.y && clear.r.bottom() <= body_r.y, "both stash buttons must sit above the scrollable list");
         assert!(!body_out.spots.iter().any(|s| matches!(s.act, Act::StashClear | Act::Open(What::Clips))));
+    }
+
+    #[test]
+    fn expanding_note_reply_grows_list_height_to_250() {
+        use smooth_core::toast::{Action, ActivationType, Input, InputKind, Scenario};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.tab = Tab::Notes;
+        st.notes.push(smooth_platform::notify::Note {
+            id: 5,
+            app: "Chat".into(),
+            aumid: "chat".into(),
+            title: "Alice".into(),
+            body: "Hey".into(),
+            at: 0,
+            face: None,
+            link: None,
+            silent: false,
+            scenario: Scenario::Default,
+            inputs: vec![Input { id: "msg".into(), title: None, kind: InputKind::Text { placeholder: None, default_value: None } }],
+            actions: vec![Action { content: "Send".into(), arguments: "send".into(), activation: ActivationType::Background, input_id: Some("msg".into()) }],
+        });
+        assert_eq!(list_height(&st), LIST);
+        assert_eq!(note_height(&st, &st.notes[0]), NOTE_BASE_H + 34.0);
+        st.note_open = Some(5);
+        assert_eq!(list_height(&st), LIST_EXPANDED);
+        assert!(note_height(&st, &st.notes[0]) > NOTE_BASE_H + 60.0);
     }
 }

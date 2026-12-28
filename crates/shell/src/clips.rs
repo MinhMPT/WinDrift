@@ -208,6 +208,13 @@ impl App {
                     VK_RETURN if ctrl => Act::StashCopy(id),
                     VK_RETURN => Act::Paste(id),
                     VK_P if ctrl => Act::StashPin(id),
+                    VK_T if ctrl => {
+                        if matches!(self.st.stash.get(id).map(|i| &i.kind), Some(StashKind::Text(_))) {
+                            Act::Open(What::Menu(Menu::StashTransform(id)))
+                        } else {
+                            return false;
+                        }
+                    }
                     // These belong to the text of the search as long as they can do something there.
                     VK_C if ctrl && text.is_none_or(|t| t.selected().is_empty()) => Act::StashCopy(id),
                     VK_DELETE if text.is_none_or(|t| t.selected().is_empty() && t.caret == t.len()) => Act::StashDelete(id),
@@ -250,6 +257,27 @@ impl App {
             self.keep(k);
             self.close(true);
             self.say(tr("Copied"), "");
+        }
+    }
+    /// Apply a quick text transform, keeping the original item in history and selecting the new one.
+    pub fn transform_clip(&mut self, id: u64, t: smooth_core::clip_fix::Transform) {
+        let Some(StashKind::Text(text)) = self.st.stash.get(id).map(|i| &i.kind).cloned() else { return };
+        match smooth_core::clip_fix::apply(t, &text) {
+            Err(err) => self.say(tr("Could not transform text"), &err),
+            Ok(out) if out == text => self.say(tr("No changes"), ""),
+            Ok(out) => {
+                let kind = StashKind::Text(out);
+                self.put(&kind);
+                self.keep(kind);
+                if let Some(new_id) = self.st.stash.items.first().map(|i| i.id) {
+                    self.list_clips();
+                    if let Some(pos) = self.st.clips.iter().position(|c| *c == new_id) {
+                        self.st.selected = pos;
+                        self.reveal = true;
+                    }
+                }
+                self.dirty |= topic::LISTS | topic::VIEW;
+            }
         }
     }
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.

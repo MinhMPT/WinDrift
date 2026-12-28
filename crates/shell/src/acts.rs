@@ -202,6 +202,9 @@ impl App {
 
             Act::Tab(t) => {
                 self.set_field(None);
+                if t != Tab::Notes {
+                    self.st.note_open = None;
+                }
                 self.st.tab = t;
                 self.dirty |= topic::VIEW;
             }
@@ -223,6 +226,7 @@ impl App {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
             }
+            Act::StashTransform(id, t) => self.transform_clip(id, t),
             Act::TodoDone(i) => {
                 if let Some(t) = self.st.todos.get_mut(i) {
                     t.done ^= true;
@@ -254,11 +258,27 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NoteExpand(id) => {
+                if self.st.note_open == Some(id) {
+                    self.st.note_open = None;
+                    self.set_field(None);
+                } else {
+                    self.prepare_note_inputs(id);
+                }
+                self.dirty |= topic::VIEW | topic::NOTES | topic::EDIT;
+            }
+            Act::NotePick(note_id, input_id, opt_id) => {
+                self.st.note_selections.insert((note_id, input_id), opt_id);
+                self.dirty |= topic::VIEW | topic::NOTES;
+            }
+            Act::NoteAction(note_id, action_idx) => self.invoke_note_action(note_id, action_idx),
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
                 self.st.toast = None;
-                self.dirty |= topic::NOTES;
+                self.st.note_open = None;
+                self.st.note_selections.clear();
+                self.dirty |= topic::NOTES | topic::VIEW;
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
@@ -537,15 +557,69 @@ impl App {
             self.close(true);
         }
     }
-    fn dismiss(&mut self, id: u32) {
+    pub fn dismiss(&mut self, id: u32) {
         if id != 0 {
             self.to.notes(notify::Cmd::Remove(id));
             self.st.notes.retain(|n| n.id != id);
+            self.st.note_selections.retain(|(nid, _), _| *nid != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
             self.st.toast = None;
         }
-        self.dirty |= topic::NOTES;
+        if self.st.note_open == Some(id) {
+            self.st.note_open = None;
+            if matches!(self.st.field, Some(Field::NoteInput(_))) {
+                self.set_field(None);
+            }
+        }
+        if self.panel() == Some(&What::Note(id)) {
+            self.close(true);
+        }
+        self.dirty |= topic::NOTES | topic::VIEW;
+    }
+    pub fn prepare_note_inputs(&mut self, id: u32) {
+        for i in 0..5u8 {
+            self.st.drafts.remove(&Field::NoteInput(i));
+        }
+        let mut first_text = None;
+        if let Some(note) = self.st.find_note(id).cloned() {
+            for (idx, inp) in note.inputs.iter().enumerate().take(5) {
+                if let smooth_core::toast::InputKind::Text { default_value, .. } = &inp.kind {
+                    if first_text.is_none() {
+                        first_text = Some(Field::NoteInput(idx as u8));
+                    }
+                    if let Some(def) = default_value.as_deref().filter(|s| !s.is_empty()) {
+                        self.st.drafts.insert(Field::NoteInput(idx as u8), TextBox::new(def));
+                    }
+                }
+            }
+        }
+        self.st.note_open = Some(id);
+        self.set_field(first_text);
+    }
+    fn invoke_note_action(&mut self, note_id: u32, action_idx: usize) {
+        use smooth_core::toast::{ActivationType, InputKind};
+        let Some(note) = self.st.find_note(note_id).cloned() else { return };
+        let Some(action) = note.actions.get(action_idx).cloned() else { return };
+        if action.activation == ActivationType::SystemDismiss {
+            return self.dismiss(note_id);
+        }
+        let active_drafts = self.st.note_open == Some(note_id) || self.panel() == Some(&What::Note(note_id));
+        let mut inputs = Vec::new();
+        for (idx, inp) in note.inputs.iter().enumerate().take(5) {
+            match &inp.kind {
+                InputKind::Text { default_value, .. } => {
+                    let val = if active_drafts { self.st.draft(Field::NoteInput(idx as u8)).to_string() } else { default_value.clone().unwrap_or_default() };
+                    inputs.push((inp.id.clone(), val));
+                }
+                InputKind::Selection { .. } => {
+                    if let Some(sel) = self.st.note_selection(&note, &inp.id) {
+                        inputs.push((inp.id.clone(), sel.to_string()));
+                    }
+                }
+            }
+        }
+        self.to.notes(notify::Cmd::Invoke { id: note_id, aumid: note.aumid, arguments: action.arguments, activation: action.activation, inputs });
     }
     fn tray_icon(&mut self, i: usize, at: At, c: tray::Click) {
         // Keyboard users can have their pointer on an entirely different monitor.
@@ -659,6 +733,24 @@ impl App {
                     });
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
+                }
+            }
+            Field::NoteInput(idx) => {
+                let note_id = match self.panel() {
+                    Some(What::Note(id)) => Some(*id),
+                    _ => self.st.note_open,
+                };
+                let Some(note_id) = note_id else { return };
+                let Some(note) = self.st.find_note(note_id) else { return };
+                let inp_id = note.inputs.get(idx as usize).map(|i| i.id.as_str());
+                let action_idx = note
+                    .actions
+                    .iter()
+                    .position(|a| inp_id.is_some() && a.input_id.as_deref() == inp_id)
+                    .or_else(|| note.actions.iter().position(|a| a.activation != smooth_core::toast::ActivationType::SystemDismiss))
+                    .or_else(|| (!note.actions.is_empty()).then_some(0));
+                if let Some(action_idx) = action_idx {
+                    self.invoke_note_action(note_id, action_idx);
                 }
             }
             Field::Name | Field::Font | Field::Github | Field::AntigravityPath => self.set_field(None),

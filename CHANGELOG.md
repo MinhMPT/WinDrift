@@ -3,6 +3,30 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use WinDrift: what they will notice, in plain words.
 
+## 0.6.1
+
+### New
+
+- Quick text transforms in Clipboard (`Win+V`): format or minify JSON (preserving key order and raw number formatting, with line/column errors), Base64 encode/decode (supporting URL-safe and ignoring whitespace), URL encode/decode, trim whitespace, UPPERCASE, lowercase, Title Case, Vietnamese accent-insensitive sort lines, and remove duplicate lines. Available from the preview **Transform** button, the right-click menu, or `Ctrl+T`. Original entries are kept in history, invalid inputs never overwrite data, and unchanged results show a subtle notice.
+- Quick reply and action buttons in notifications: notifications can show inline actions and dropdown choices (`<input type="text">`, `<input type="selection">`, up to 5 inputs/actions and 32 options) directly on the pill (up to 2 compact buttons or `⋯` opening a floating reply panel) and inside Home → Notifications (expanding the card and list height automatically).
+- Important notifications (`incomingCall`, `alarm`, `reminder`) stay pinned on the pill until you act on them or dismiss them, without being overwritten by regular alerts or treated as login codes, while still respecting Do Not Disturb, Focus timer, and full-screen games.
+- Swipe a notification toast on the pill toward the dock edge (down for Bottom, up for Top) with the mouse to dismiss it quickly, even when dock layout is locked.
+- Optional **Only show WinDrift notifications** setting (`alerts.only_windrift`) to suppress native Windows banners and sounds while WinDrift is running and restore them cleanly on exit.
+
+### Better
+
+- Apps launched from WinDrift now detach cleanly through Explorer so they do not stay nested under WinDrift's process tree.
+- Tray icons persist across WinDrift restarts and elevated apps register and receive clicks reliably.
+- Start menu pinned expansion (`Show all / Show less`) persists in `config.toml` and stays synced with Settings.
+- Added conditional SignPath Foundation release signing workflow support.
+
+### Fixed
+
+- Fixed notification double-chime when Windows already played its own sound, and restored `NonRudeHWND` so Windows stops mistaking WinDrift for a full-screen app.
+- Fixed startup `TaskbarCreated` deadlock with GUI apps such as `ctdozlite.exe`.
+- Restored the Start button 90-degree rotation animation when opening and closing Start, and removed a duplicate pinned apps toggle in Settings.
+- Kept WinDrift above regular pinned-on-top windows (such as TaskBarHero) while preserving auto-hide and full-screen step-aside.
+
 ## 0.6.0
 
 ### New

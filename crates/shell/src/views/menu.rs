@@ -228,7 +228,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                         v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())));
                     }
                 }
-                StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
+                StashKind::Text(_) => {
+                    if let Some(l) = x.link() {
+                        v.push(i(g::GLOBE, tr("Open link"), Act::Url(l.into())));
+                    }
+                    v.push(sub(g::CODE, tr("Transform"), Act::Open(What::Menu(Menu::StashTransform(*id)))));
+                }
                 StashKind::Image(p) => {
                     v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))])
                 }
@@ -239,6 +244,37 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.push(bad(g::DELETE, tr("Delete"), Act::StashDelete(*id)));
             v
+        }
+        Menu::StashTransform(id) => {
+            use smooth_core::clip_fix::Transform;
+            let mut v = Vec::new();
+            for (gi, group) in Transform::GROUPS.iter().enumerate() {
+                if gi > 0 {
+                    v.push(None);
+                }
+                let glyph = match gi {
+                    0 => g::CODE,
+                    1 => g::LINK,
+                    _ => g::TEXT,
+                };
+                for &t in *group {
+                    v.push(i(glyph, t.label(), Act::StashTransform(*id, t)));
+                }
+            }
+            v
+        }
+        Menu::NoteSelect(note_id, input_id) => {
+            let Some(note) = st.find_note(*note_id) else { return vec![] };
+            let Some(inp) = note.inputs.iter().find(|inp| inp.id == *input_id) else { return vec![] };
+            let smooth_core::toast::InputKind::Selection { options, .. } = &inp.kind else { return vec![] };
+            let current = st.note_selection(note, input_id);
+            options
+                .iter()
+                .map(|o| {
+                    let glyph = if current == Some(o.id.as_str()) { g::CHECK } else { NONE };
+                    i(glyph, &o.content, Act::NotePick(*note_id, input_id.clone(), o.id.clone()))
+                })
+                .collect()
         }
     }
 }
@@ -345,5 +381,57 @@ mod tests {
         let app_menu = items(&st, 0, &Menu::App("chrome".into()));
         assert!(app_menu.iter().flatten().any(|x| x.label == "Example" && matches!(&x.act, Act::Url(_))));
         assert!(app_menu.iter().flatten().any(|x| x.label == "New Incognito" && matches!(&x.act, Act::LaunchCommand(_, a, false) if a == "--incognito")));
+    }
+
+    #[test]
+    fn stash_transform_menu_has_twelve_items_in_three_groups() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.stash.push(StashKind::Text("hello".into()), 1, None);
+        let id = st.stash.items[0].id;
+        let stash_menu = items(&st, 0, &Menu::Stash(id));
+        assert!(stash_menu.iter().flatten().any(|x| x.submenu && matches!(x.act, Act::Open(What::Menu(Menu::StashTransform(k))) if k == id)));
+
+        let tf_menu = items(&st, 0, &Menu::StashTransform(id));
+        assert_eq!(tf_menu.iter().filter(|x| x.is_some()).count(), 12);
+        assert_eq!(tf_menu.iter().filter(|x| x.is_none()).count(), 2);
+        let groups: Vec<_> = tf_menu.split(|x| x.is_none()).map(|g| g.len()).collect();
+        assert_eq!(groups, [2, 4, 6]);
+
+        st.stash.push(StashKind::Image("x.png".into()), 2, None);
+        let img_id = st.stash.items[0].id;
+        assert!(!items(&st, 0, &Menu::Stash(img_id)).iter().flatten().any(|x| matches!(x.act, Act::Open(What::Menu(Menu::StashTransform(_))))));
+    }
+
+    #[test]
+    fn note_select_menu_marks_current_option() {
+        use smooth_core::toast::{Input, InputKind, Scenario, SelectionOption};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        st.notes.push(smooth_platform::notify::Note {
+            id: 42,
+            app: "Calendar".into(),
+            aumid: "cal".into(),
+            title: "Meet".into(),
+            body: "".into(),
+            at: 0,
+            face: None,
+            link: None,
+            silent: false,
+            scenario: Scenario::Reminder,
+            inputs: vec![Input {
+                id: "snooze".into(),
+                title: None,
+                kind: InputKind::Selection {
+                    default_id: Some("15".into()),
+                    options: vec![SelectionOption { id: "5".into(), content: "5m".into() }, SelectionOption { id: "15".into(), content: "15m".into() }],
+                },
+            }],
+            actions: vec![],
+        });
+        let m = items(&st, 0, &Menu::NoteSelect(42, "snooze".into()));
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0].as_ref().unwrap().glyph, NONE);
+        assert_eq!(m[1].as_ref().unwrap().glyph, g::CHECK);
     }
 }

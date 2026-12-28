@@ -113,9 +113,11 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Pill => Some(match st.pill() {
             Pill::Toast => {
                 let t = st.toast.as_ref()?;
+                let open_panel = t.to == To::Sender && ((!t.note.inputs.is_empty() && t.note.actions.is_empty()) || t.note.actions.len() > 2);
                 (
                     format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
                     match &t.to {
+                        To::Sender if open_panel => Act::Open(What::Note(t.note.id)),
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
@@ -733,20 +735,48 @@ fn pill(f: &mut Flow, st: &State) {
         }
         Pill::Toast => {
             let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let urgent = n.scenario.is_persistent();
+            let btns = pill_toast_buttons(n);
             f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+            f.add(32.0, |ui, r| {
+                match smooth_core::color::Color::parse(&n.body) {
+                    _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+                    Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+                    None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+                    None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+                }
+                if urgent {
+                    ui.p.circle(r.right() - 1.0, r.y + 13.0, 4.5, c.accent);
+                }
             });
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+            let max_text = if btns.is_empty() { 330.0 } else { 250.0 };
+            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(130.0, max_text).ceil() + 2.0;
             f.add(w, |ui, r| {
                 ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
+            if !btns.is_empty() {
+                f.gap(10.0);
+                for (bi, btn) in btns.into_iter().enumerate() {
+                    if bi > 0 {
+                        f.gap(6.0);
+                    }
+                    let (label, glyph, act, primary) = btn;
+                    let bw = if label.is_empty() { 32.0 } else { (f.sh.measure(&label, 12.0, 600, None).0 + 20.0).clamp(48.0, 112.0).ceil() };
+                    f.add(bw, |ui, r| {
+                        let br = r.center(bw, 28.0);
+                        let kind = if primary { Kind::Primary } else { Kind::Normal };
+                        if label.is_empty() {
+                            ui.button(br, glyph, "", kind, act).label = tr("More").to_string();
+                        } else {
+                            let s = ui.button(br, glyph, &label, kind, act);
+                            s.detail = label;
+                        }
+                    });
+                }
+            }
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
@@ -812,6 +842,40 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
     }
+}
+
+/// Returns at most 2 compact inline buttons for the pill toast: `(label, glyph, act, primary)`.
+fn pill_toast_buttons(n: &smooth_platform::notify::Note) -> Vec<(String, Option<char>, Act, bool)> {
+    use smooth_core::toast::{ActivationType, InputKind};
+    let label_of = |a: &smooth_core::toast::Action| {
+        if !a.content.trim().is_empty() {
+            a.content.trim().to_string()
+        } else if a.activation == ActivationType::SystemDismiss {
+            tr("Dismiss").to_string()
+        } else {
+            tr("Send").to_string()
+        }
+    };
+    let has_text = n.inputs.iter().any(|i| matches!(i.kind, InputKind::Text { .. }));
+    let has_sel = n.inputs.iter().any(|i| matches!(i.kind, InputKind::Selection { .. }));
+    let urgent = n.scenario.is_persistent();
+
+    if has_text {
+        let mut out = vec![(tr("Reply").to_string(), None, Act::Open(What::Note(n.id)), true)];
+        if has_sel || n.actions.len() > 2 {
+            out.push((String::new(), Some(g::MORE), Act::Open(What::Note(n.id)), false));
+        } else if let Some((idx, a)) = n.actions.iter().enumerate().find(|(_, a)| a.input_id.is_none()) {
+            out.push((label_of(a), None, Act::NoteAction(n.id, idx), false));
+        }
+        return out;
+    }
+    if n.actions.is_empty() {
+        return if has_sel { vec![(tr("Options").to_string(), None, Act::Open(What::Note(n.id)), urgent)] } else { vec![] };
+    }
+    if has_sel || n.actions.len() > 2 {
+        return vec![(label_of(&n.actions[0]), None, Act::NoteAction(n.id, 0), urgent), (String::new(), Some(g::MORE), Act::Open(What::Note(n.id)), false)];
+    }
+    n.actions.iter().enumerate().take(2).map(|(idx, a)| (label_of(a), None, Act::NoteAction(n.id, idx), idx == 0 && urgent)).collect()
 }
 
 /// `482913` → `482 913`.
@@ -958,5 +1022,54 @@ mod tests {
         assert_eq!(out.spots[net_idx].tip.as_deref(), Some("HomeWiFi · Internet access"));
         assert_eq!(out.spots[bat_idx].tip.as_deref(), Some("80% · 2h 0m remaining"));
         assert!(out.spots[net_idx].r.right() < out.spots[bat_idx].r.x, "network and battery spots must not overlap");
+    }
+
+    #[test]
+    fn pill_toast_buttons_cap_at_two_and_prefer_reply_or_more() {
+        use crate::state::{Act, What};
+        use smooth_core::toast::{Action, ActivationType, Input, InputKind, Scenario, SelectionOption};
+        let base = |scenario, inputs, actions| smooth_platform::notify::Note {
+            id: 7,
+            app: "Chat".into(),
+            aumid: "chat".into(),
+            title: "Hi".into(),
+            body: "Msg".into(),
+            at: 0,
+            face: None,
+            link: None,
+            silent: false,
+            scenario,
+            inputs,
+            actions,
+        };
+        let act = |content: &str, input_id: Option<&str>| Action { content: content.into(), arguments: content.into(), activation: ActivationType::Background, input_id: input_id.map(Into::into) };
+        // Text reply + secondary action -> [Reply, Mark read]
+        let n_reply = base(
+            Scenario::Default,
+            vec![Input { id: "r".into(), title: None, kind: InputKind::Text { placeholder: None, default_value: None } }],
+            vec![act("Send", Some("r")), act("Mark read", None)],
+        );
+        let b = super::pill_toast_buttons(&n_reply);
+        assert_eq!(b.len(), 2);
+        assert!(matches!(b[0].2, Act::Open(What::Note(7))));
+        assert!(matches!(b[1].2, Act::NoteAction(7, 1)));
+
+        // Selection + multiple actions -> [First action, ...]
+        let n_sel = base(
+            Scenario::Reminder,
+            vec![Input { id: "s".into(), title: None, kind: InputKind::Selection { default_id: None, options: vec![SelectionOption { id: "5".into(), content: "5m".into() }] } }],
+            vec![act("Snooze", Some("s")), act("Dismiss", None)],
+        );
+        let b = super::pill_toast_buttons(&n_sel);
+        assert_eq!(b.len(), 2);
+        assert!(matches!(b[0].2, Act::NoteAction(7, 0)));
+        assert!(matches!(b[1].2, Act::Open(What::Note(7))));
+
+        // >2 plain actions -> [First, ...]
+        let n_many = base(Scenario::IncomingCall, vec![], vec![act("Answer", None), act("Decline", None), act("Mute", None)]);
+        let b = super::pill_toast_buttons(&n_many);
+        assert_eq!(b.len(), 2);
+        assert!(matches!(b[0].2, Act::NoteAction(7, 0)) && b[0].3);
+        assert!(matches!(b[1].2, Act::Open(What::Note(7))));
     }
 }

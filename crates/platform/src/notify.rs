@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, silent, Face};
+use smooth_core::toast::{actions, face, is_link, lines, link, scenario, silent, Action, ActivationType, Face, Input, Scenario};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -28,6 +28,12 @@ pub struct Note {
     pub link: Option<String>,
     /// Whether the notification asked not to play a sound (`<audio silent="true"/>`).
     pub silent: bool,
+    /// `incomingCall`, `alarm`, `reminder`, or `default`.
+    pub scenario: Scenario,
+    /// Interactive text / selection inputs declared in `<actions>`.
+    pub inputs: Vec<Input>,
+    /// Action buttons declared in `<actions>`.
+    pub actions: Vec<Action>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -35,12 +41,15 @@ pub enum Event {
     Denied,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
+    /// Outcome of invoking a notification action button.
+    Invoked { id: u32, ok: bool, error: Option<String> },
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Cmd {
     Look,
     Remove(u32),
     Clear,
+    Invoke { id: u32, aumid: String, arguments: String, activation: ActivationType, inputs: Vec<(String, String)> },
 }
 
 /// The list that Windows itself keeps.
@@ -72,6 +81,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
         let Some([xml, sender, at]) = db.rows(ONE, *id as i64)?.pop().and_then(|r| <[String; 3]>::try_from(r).ok()) else { continue };
         let mut lines = lines(&xml);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
+        let (inputs, actions) = actions(&xml);
         out.push(Note {
             id: *id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
@@ -82,6 +92,9 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             face: face(&xml),
             link: link(&xml),
             silent: silent(&xml),
+            scenario: scenario(&xml),
+            inputs,
+            actions,
         });
     }
     Some(out)
@@ -110,6 +123,9 @@ fn ask(n: &UserNotification) -> Result<Note> {
         face: None,
         link: None,
         silent: false,
+        scenario: Scenario::Default,
+        inputs: vec![],
+        actions: vec![],
     })
 }
 
@@ -355,6 +371,42 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                         post(Event::All(last.clone(), vec![]));
                     }
                 }
+                Ok(Cmd::Invoke { id, aumid, arguments, activation, inputs }) => match activation {
+                    ActivationType::SystemDismiss => {
+                        filter.dismiss(id);
+                        let _ = l.RemoveNotification(id);
+                        forced = true;
+                        looks.again();
+                        let before = last.len();
+                        last.retain(|n| n.id != id);
+                        if last.len() != before {
+                            post(Event::All(last.clone(), vec![]));
+                        }
+                        post(Event::Invoked { id, ok: true, error: None });
+                    }
+                    ActivationType::Protocol => {
+                        let post = post.clone();
+                        crate::util::thread("note-invoke", move || {
+                            if !is_link(&arguments) {
+                                post(Event::Invoked { id, ok: false, error: Some("Invalid link".into()) });
+                                return;
+                            }
+                            let res = windows::Foundation::Uri::CreateUri(&HSTRING::from(&arguments)).and_then(|uri| windows::System::Launcher::LaunchUriAsync(&uri)?.join());
+                            match res {
+                                Ok(true) => post(Event::Invoked { id, ok: true, error: None }),
+                                Ok(false) => post(Event::Invoked { id, ok: false, error: Some("Windows could not open link".into()) }),
+                                Err(e) => post(Event::Invoked { id, ok: false, error: Some(e.message()) }),
+                            }
+                        });
+                    }
+                    ActivationType::Foreground | ActivationType::Background => {
+                        let post = post.clone();
+                        crate::util::thread("note-invoke", move || {
+                            let (ok, error) = invoke_com(aumid, arguments, inputs);
+                            post(Event::Invoked { id, ok, error });
+                        });
+                    }
+                },
                 Ok(Cmd::Clear) => {
                     let mut all: Vec<u32> = last.iter().map(|n| n.id).chain(filter.looked.iter().copied()).collect();
                     let mut queried = false;
@@ -433,6 +485,146 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
     tx
 }
 
+fn parse_guid(s: &str) -> Option<GUID> {
+    let s = s.trim().trim_start_matches('{').trim_end_matches('}');
+    let parts: Vec<&str> = s.split('-').collect();
+    if parts.len() != 5 {
+        return None;
+    }
+    let d1 = u32::from_str_radix(parts[0], 16).ok().filter(|_| parts[0].len() == 8)?;
+    let d2 = u16::from_str_radix(parts[1], 16).ok().filter(|_| parts[1].len() == 4)?;
+    let d3 = u16::from_str_radix(parts[2], 16).ok().filter(|_| parts[2].len() == 4)?;
+    let b01 = u16::from_str_radix(parts[3], 16).ok().filter(|_| parts[3].len() == 4)?;
+    let rest = u64::from_str_radix(parts[4], 16).ok().filter(|_| parts[4].len() == 12)?;
+    let d4 = [(b01 >> 8) as u8, b01 as u8, (rest >> 40) as u8, (rest >> 32) as u8, (rest >> 24) as u8, (rest >> 16) as u8, (rest >> 8) as u8, rest as u8];
+    Some(GUID::from_values(d1, d2, d3, d4))
+}
+
+fn manifest_clsid(xml: &str, app_id: &str) -> Option<GUID> {
+    let find_attr = |block: &str, name: &str| -> Option<String> {
+        let mut at = 0;
+        loop {
+            let i = at + block[at..].find(name)?;
+            at = i + name.len();
+            let Some(v) = block[at..].trim_start().strip_prefix('=').map(str::trim_start) else { continue };
+            if i > 0 && !block[..i].ends_with(char::is_whitespace) {
+                continue;
+            }
+            let q = v.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+            let v = &v[1..];
+            return Some(v[..v.find(q)?].to_string());
+        }
+    };
+    let mut rest = xml;
+    let mut single_match = None;
+    let mut app_count = 0usize;
+    while let Some(i) = rest.find("<Application") {
+        rest = &rest[i + 12..];
+        let Some(end) = rest.find('>') else { break };
+        let tag = &rest[..end];
+        let after = &rest[end + 1..];
+        if !tag.starts_with(char::is_whitespace) {
+            rest = after;
+            continue;
+        }
+        let body = match after.find("</Application") {
+            Some(c) => {
+                rest = &after[c + 13..];
+                &after[..c]
+            }
+            None => {
+                rest = "";
+                after
+            }
+        };
+        app_count += 1;
+        let id = find_attr(tag, "Id");
+        let clsid = find_attr(body, "ToastActivatorCLSID").or_else(|| find_attr(tag, "ToastActivatorCLSID")).and_then(|s| parse_guid(&s));
+        if id.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(app_id)) && clsid.is_some() {
+            return clsid;
+        }
+        if single_match.is_none() {
+            single_match = clsid;
+        }
+    }
+    if app_count == 1 {
+        single_match
+    } else {
+        None
+    }
+}
+
+/// Resolves an app's `ToastActivatorCLSID` strictly from Windows registration (never toast XML):
+/// 1. Registry `CustomActivator` (HKCU, then HKLM)
+/// 2. `shell:AppsFolder\<AUMID>` (`PKEY_AppUserModel_ToastActivatorCLSID`)
+/// 3. `AppxManifest.xml` for packaged apps
+fn resolve_activator_clsid(aumid: &str) -> Option<GUID> {
+    use windows::Win32::Foundation::PROPERTYKEY;
+    use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ToastActivatorCLSID;
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use windows::Win32::UI::Shell::{IShellItem2, SHCreateItemFromParsingName};
+
+    if aumid.trim().is_empty() {
+        return None;
+    }
+    let reg_path = format!(r"Software\Classes\AppUserModelId\{aumid}");
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if let Some(val) = crate::util::reg_text(root, &reg_path, "CustomActivator") {
+            if let Some(g) = parse_guid(&val) {
+                return Some(g);
+            }
+        }
+    }
+
+    let parsing = HSTRING::from(format!(r"shell:AppsFolder\{aumid}"));
+    let item: Option<IShellItem2> = unsafe { SHCreateItemFromParsingName(&parsing, None).ok() };
+    if let Some(item) = &item {
+        if let Ok(g) = unsafe { item.GetCLSID(&PKEY_AppUserModel_ToastActivatorCLSID) } {
+            if g != GUID::zeroed() {
+                return Some(g);
+            }
+        }
+    }
+
+    if let Some((_, app_id)) = aumid.split_once('!') {
+        const PACKAGE_PLACE: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9F4C2855_9F79_4B39_A8D0_E1D42DE1D5F3), pid: 15 };
+        if let Some(item) = &item {
+            if let Ok(dir) = unsafe { item.GetString(&PACKAGE_PLACE) }.map(crate::util::take) {
+                let manifest_path = PathBuf::from(dir).join("AppxManifest.xml");
+                if let Ok(xml) = std::fs::read_to_string(manifest_path) {
+                    if let Some(g) = manifest_clsid(&xml, app_id) {
+                        return Some(g);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn invoke_com(aumid: String, arguments: String, inputs: Vec<(String, String)>) -> (bool, Option<String>) {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Notifications::{INotificationActivationCallback, NOTIFICATION_USER_INPUT_DATA};
+
+    unsafe {
+        let init_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let res = (|| -> std::result::Result<(), String> {
+            let clsid = resolve_activator_clsid(&aumid).ok_or_else(|| "no_clsid".to_string())?;
+            let cb: INotificationActivationCallback = CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER | CLSCTX_INPROC_SERVER).map_err(|e| e.message())?;
+            let wide_inputs: Vec<(HSTRING, HSTRING)> = inputs.into_iter().map(|(k, v)| (HSTRING::from(k), HSTRING::from(v))).collect();
+            let data: Vec<NOTIFICATION_USER_INPUT_DATA> = wide_inputs.iter().map(|(k, v)| NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(k.as_ptr()), Value: PCWSTR(v.as_ptr()) }).collect();
+            cb.Activate(&HSTRING::from(&aumid), &HSTRING::from(&arguments), &data).map_err(|e| e.message())
+        })();
+        if init_ok {
+            CoUninitialize();
+        }
+        match res {
+            Ok(()) => (true, None),
+            Err(e) => (false, Some(e)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,5 +690,21 @@ mod tests {
         assert_eq!(quiet_restore_target("Microsoft.QuietHoursProfile.PriorityOnly\n"), "Microsoft.QuietHoursProfile.PriorityOnly");
         assert_eq!(quiet_restore_target("   \r\n "), DEFAULT_PROFILE);
         assert_eq!(quiet_restore_target(""), DEFAULT_PROFILE);
+    }
+
+    #[test]
+    fn parses_guids_and_manifest_activator_clsids() {
+        let g = parse_guid("{53E31837-6600-4A81-9395-75CFFE746F94}").unwrap();
+        assert_eq!(g, GUID::from_u128(0x53e31837_6600_4a81_9395_75cffe746f94));
+        assert_eq!(parse_guid("53e31837-6600-4a81-9395-75cffe746f94"), Some(g));
+        assert!(parse_guid("not-a-guid").is_none());
+        assert!(parse_guid("{53e31837-6600-4a81-9395-75cffe}").is_none());
+
+        let xml = r#"<Package><Applications>
+            <Application Id="First"><Extensions><desktop:Extension Category="windows.toastNotificationActivation"><desktop:ToastNotificationActivation ToastActivatorCLSID="11111111-2222-3333-4444-555555555555"/></desktop:Extension></Extensions></Application>
+            <Application Id="Second"><Extensions><desktop:Extension Category="windows.toastNotificationActivation"><desktop:ToastNotificationActivation ToastActivatorCLSID="{66666666-7777-8888-9999-AAAAAAAAAAAA}"/></desktop:Extension></Extensions></Application>
+        </Applications></Package>"#;
+        assert_eq!(manifest_clsid(xml, "Second"), Some(GUID::from_u128(0x66666666_7777_8888_9999_aaaaaaaaaaaa)));
+        assert_eq!(manifest_clsid(xml, "Missing"), None);
     }
 }
