@@ -33,6 +33,8 @@ pub struct App {
     pub place: String,
     /// The folder it is in, in the Start menu of Windows. Only found out when asked for.
     pub folder: String,
+    /// Path to the Start menu `.lnk` shortcut for this app, when one exists.
+    pub shortcut: String,
     pub remove: Remove,
 }
 
@@ -115,11 +117,11 @@ fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> 
     out
 }
 
-/// Fill in the folders of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
+/// Fill in the folders and `.lnk` shortcut paths of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
 pub fn sort_into_folders(apps: &mut [App]) {
     // As Windows shows it, which can be in another language than on the disk.
     let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
-    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>)>) {
+    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>, String)>) {
         for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
             let p = f.path();
             if f.file_type().is_ok_and(|t| t.is_dir()) {
@@ -129,7 +131,8 @@ pub fn sort_into_folders(apps: &mut [App]) {
                     walk(&p, name.as_deref(), depth + 1, shown, skip, out);
                 }
             } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string))));
+                let path = p.to_string_lossy().into_owned();
+                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string), path)));
             }
         }
     }
@@ -139,9 +142,25 @@ pub fn sort_into_folders(apps: &mut [App]) {
     for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
         walk(&root, None, 0, &shown, &skip, &mut out);
     }
-    let homes = smooth_core::applist::homes(out);
+    let mut shortcuts = std::collections::HashMap::<String, String>::new();
+    let folder_pairs: Vec<(String, Option<String>)> = out
+        .into_iter()
+        .map(|(n, f, p)| {
+            if p.to_ascii_lowercase().ends_with(".lnk") {
+                shortcuts.entry(n.to_lowercase()).or_insert(p);
+            }
+            (n, f)
+        })
+        .collect();
+    let homes = smooth_core::applist::homes(folder_pairs);
     for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
-        a.folder = homes.get(&a.name.to_lowercase()).cloned().unwrap_or_default();
+        let key = a.name.to_lowercase();
+        a.folder = homes.get(&key).cloned().unwrap_or_default();
+        if a.shortcut.is_empty() {
+            if let Some(s) = shortcuts.get(&key) {
+                a.shortcut = s.clone();
+            }
+        }
     }
 }
 

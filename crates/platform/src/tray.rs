@@ -650,12 +650,33 @@ fn owners() -> Vec<isize> {
     let shell = explorer().map(crate::wins::pid);
     all.into_iter().filter(|h| Some(crate::wins::pid(*h)) != shell).map(id).collect()
 }
-/// Ask programs to add their icon again. Posted, so one that hangs cannot hold us up.
-fn call(owners: Vec<isize>) {
+fn should_post_taskbar_created(h: isize, pid: u32, self_pid: u32, self_elevated: bool, target_elevated: bool, skip_hwnds: &[isize]) -> bool {
+    pid != 0 && pid != self_pid && !skip_hwnds.contains(&h) && (self_elevated || !target_elevated)
+}
+
+/// Ask programs to add their icon again. Posted asynchronously so a hung app cannot deadlock us,
+/// skipping cached HWNDs, our own process, and elevated targets when running unelevated (handled by the helper).
+fn call_skipping(owners: Vec<isize>, skip_hwnds: &[isize]) {
     let created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-    for w in owners {
-        let _ = unsafe { PostMessageW(Some(hwnd(w)), created, WPARAM(0), LPARAM(0)) };
+    if created == 0 {
+        return;
     }
+    let self_pid = std::process::id();
+    let self_elevated = crate::wins::elevated(self_pid);
+    let mut elevated_cache = HashMap::<u32, bool>::new();
+    for w in owners {
+        let pid = window_pid(w);
+        if pid == 0 || pid == self_pid || skip_hwnds.contains(&w) {
+            continue;
+        }
+        let target_elevated = *elevated_cache.entry(pid).or_insert_with(|| crate::wins::elevated(pid));
+        if should_post_taskbar_created(w, pid, self_pid, self_elevated, target_elevated, skip_hwnds) {
+            let _ = unsafe { PostMessageW(Some(hwnd(w)), created, WPARAM(0), LPARAM(0)) };
+        }
+    }
+}
+fn call(owners: Vec<isize>) {
+    call_skipping(owners, &[]);
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -809,6 +830,7 @@ pub fn start(post: Post<Event>) {
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
         let cached = load_cache();
+        let known_hwnds: Vec<isize> = cached.iter().map(|i| i.hwnd).collect();
         let emit_cached = (!cached.is_empty()).then(|| (post.clone(), cached.clone()));
         HOST.set(Some(Host { icons: cached, badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
         if let Some((p, icons)) = emit_cached {
@@ -846,10 +868,21 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        call(owners());
+        let all_owners = owners();
+        call_skipping(all_owners.clone(), &known_hwnds);
         let _ = crate::keys::broadcast_taskbar_created();
         // And for their badges. Some set them again when they hear of a new button, others wait until theirs changes.
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarButtonCreated")), WPARAM(0), LPARAM(0));
+        // Posted asynchronously so a hung/re-entrant app cannot deadlock startup.
+        let button_created = RegisterWindowMessageW(w!("TaskbarButtonCreated"));
+        if button_created != 0 {
+            let self_pid = std::process::id();
+            for w in all_owners {
+                let pid = window_pid(w);
+                if pid != 0 && pid != self_pid {
+                    let _ = PostMessageW(Some(hwnd(w)), button_created, WPARAM(0), LPARAM(0));
+                }
+            }
+        }
         SetTimer(Some(h), CALL, CALLS[0] * 1000, None);
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -1490,5 +1523,15 @@ mod tests {
         msg.shared = 0x1234;
         msg.data.size = 48;
         assert!(!appbar_needs_remarshal(64, &msg));
+    }
+    #[test]
+    fn taskbar_created_filter_skips_cached_self_and_elevated_when_unelevated() {
+        let skip = [100isize, 200];
+        assert!(!should_post_taskbar_created(300, 0, 99, false, false, &skip), "zero pid");
+        assert!(!should_post_taskbar_created(300, 99, 99, false, false, &skip), "self pid");
+        assert!(!should_post_taskbar_created(100, 42, 99, false, false, &skip), "already cached");
+        assert!(!should_post_taskbar_created(300, 50, 99, false, true, &skip), "elevated target from medium main");
+        assert!(should_post_taskbar_created(300, 50, 99, true, true, &skip), "elevated target from elevated process");
+        assert!(should_post_taskbar_created(300, 42, 99, false, false, &skip), "normal unknown app");
     }
 }

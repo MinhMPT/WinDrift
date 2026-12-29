@@ -450,7 +450,7 @@ pub struct General {
 }
 
 /// Alt+Tab, unless it is left to Windows.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Switcher {
     pub place: SwitcherAt,
@@ -460,6 +460,11 @@ pub struct Switcher {
     pub this_screen: bool,
     /// Alt and the key above Tab goes through the windows of the app in front.
     pub same_app: bool,
+}
+impl Default for Switcher {
+    fn default() -> Self {
+        Self { place: SwitcherAt::default(), by_click: true, this_screen: false, same_app: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2047,5 +2052,9 @@ antigravity_display = "combined"
             assert_eq!(["0", "35.4", "-3", "1000.0", "nan", "\"dark\""].map(of), [0.0, 35.0, 0.0, 100.0, 100.0, 100.0]);
         }
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn switcher_ignores_hover_by_default() {
+        assert!(Config::default().switcher.by_click);
     }
 }

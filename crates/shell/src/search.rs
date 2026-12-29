@@ -138,6 +138,18 @@ fn app_place(id: &str, a: Option<&App>) -> Option<(char, &'static str, Act)> {
     };
     Some((g::FOLDER, tr("Open file location"), act))
 }
+fn is_lnk(s: &str) -> bool {
+    s.to_ascii_lowercase().ends_with(".lnk") && std::path::Path::new(s).exists()
+}
+fn start_place(id: &str, a: Option<&App>) -> Option<(char, &'static str, Act)> {
+    match a {
+        Some(a) if is_lnk(&a.shortcut) => return Some((g::FOLDER, tr("Open file location"), Act::Reveal(a.shortcut.clone()))),
+        Some(a) if is_lnk(&a.id) => return Some((g::FOLDER, tr("Open file location"), Act::Reveal(a.id.clone()))),
+        None if is_lnk(id) => return Some((g::FOLDER, tr("Open file location"), Act::Reveal(id.into()))),
+        _ => {}
+    }
+    app_place(id, a)
+}
 /// What else can be done with an app: to run it, to have it at hand, to be rid of it.
 pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     app_actions(st, id, st.app(id))
@@ -147,7 +159,7 @@ fn app_actions(st: &State, id: &str, app: Option<&App>) -> [Vec<(char, &'static 
     if !id.starts_with("steam:") {
         run.push((g::SHIELD, tr("Run as administrator"), Act::Admin(id.into())));
     }
-    run.extend(app_place(id, app));
+    run.extend(start_place(id, app));
     if let Some((family, _)) = id.split_once('!') {
         run.push((g::SETTINGS, tr("App settings"), Act::Url(format!("ms-settings:appsfeatures-app?{family}"))));
     }

@@ -704,7 +704,10 @@ impl Overlay {
                         s.glass.pop_in(from, motion.popover())
                     };
                     match make() {
-                        Ok((s, c)) => {
+                        Ok((mut s, c)) => {
+                            if *i == Island::Apps {
+                                note(s.page.turn(&cx, panel.as_ref().is_some_and(|p| p.what == What::Start)));
+                            }
                             note(enter(&s, &c));
                             self.carriers.push((*i, c));
                             self.bar.push((*i, s));
