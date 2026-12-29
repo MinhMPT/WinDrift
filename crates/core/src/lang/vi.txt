@@ -1078,3 +1078,6 @@ View = Chế độ xem
 Best match = Khớp nhất
 Quick access = Mở nhanh
 WinDrift Settings = Cài đặt WinDrift
+Recommended = Đề xuất
+Category = Danh mục
+View: = Hiển thị:

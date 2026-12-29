@@ -1528,6 +1528,17 @@ impl App {
         match k {
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if ctrl && !menu && self.move_tile(k) => return,
             VK_ESCAPE if menu => return self.leave_menu(),
+            VK_ESCAPE if self.panel() == Some(&What::Start) && (self.st.start_category.is_some() || self.st.start_cat_folder.is_some()) => {
+                if self.st.start_cat_folder.is_some() && self.st.start_category.is_some() {
+                    self.st.start_cat_folder = None;
+                } else {
+                    self.st.start_category = None;
+                    self.st.start_cat_folder = None;
+                    self.st.start_origin = None;
+                }
+                self.dirty |= topic::VIEW;
+                return;
+            }
             VK_ESCAPE if self.st.start_folder.is_some() => {
                 if self.st.field == Some(Field::FolderName) {
                     self.st.drafts.remove(&Field::FolderName);

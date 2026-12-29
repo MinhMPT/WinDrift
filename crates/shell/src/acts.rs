@@ -572,6 +572,41 @@ impl App {
             Act::StartPinsToggle => {
                 self.set(|c| c.search.start_pins_expanded ^= true);
             }
+            Act::StartCategory(cat) => {
+                if cat.is_some() && self.st.start_category.is_none() && self.st.start_cat_folder.is_none() {
+                    self.st.start_origin = self
+                        .screens
+                        .iter()
+                        .find(|s| s.m.id == at.monitor)
+                        .and_then(|s| s.surface(at.slot))
+                        .map(|s| at.from.offset(-s.rect.x, -s.rect.y))
+                        .filter(|r| r.w > 1.0 && r.h > 1.0);
+                } else if cat.is_none() {
+                    self.st.start_origin = None;
+                }
+                self.st.start_category = cat;
+                self.st.start_cat_folder = None;
+                self.dirty |= topic::VIEW;
+            }
+            Act::StartCatFolder(cat, folder) => {
+                if (cat.is_some() || folder.is_some()) && self.st.start_category.is_none() && self.st.start_cat_folder.is_none() {
+                    self.st.start_origin = self
+                        .screens
+                        .iter()
+                        .find(|s| s.m.id == at.monitor)
+                        .and_then(|s| s.surface(at.slot))
+                        .map(|s| at.from.offset(-s.rect.x, -s.rect.y))
+                        .filter(|r| r.w > 1.0 && r.h > 1.0);
+                }
+                if cat.is_some() || folder.is_none() {
+                    self.st.start_category = cat;
+                }
+                self.st.start_cat_folder = folder;
+                if self.st.start_category.is_none() && self.st.start_cat_folder.is_none() {
+                    self.st.start_origin = None;
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
                     self.chose(&h);

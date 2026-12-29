@@ -3,12 +3,23 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_core::applist::{self, Row};
 use smooth_core::color::{rgb, Color};
-use smooth_core::config::{AppsAs, StartAt, StartSize};
+use smooth_core::config::{AppsAs, StartAt, StartSize, StartStyle};
 use smooth_core::i18n::tr;
 use smooth_core::start::Tile;
+use smooth_core::start_cat::{collapse_folders, group_by_category_ranked, Category, StartEntry};
 use smooth_core::{rect, Rect};
 
 const PAD: f32 = 18.0;
+const WIN11_PAD: f32 = 24.0;
+const WIN11_W: f32 = 740.0;
+const CAT_GRID_COLS: usize = 4;
+const CAT_GAP_X: f32 = 14.0;
+const CAT_GAP_Y: f32 = 16.0;
+const CAT_LABEL_H: f32 = 26.0;
+const CAT_BIG_ICON_MAX: f32 = 34.0;
+const CAT_MINI_ICON_MAX: f32 = 15.0;
+const OVERLAY_COLS: usize = 5;
+const OVERLAY_TILE: f32 = 96.0;
 const TILE: f32 = 92.0;
 const COLUMN: f32 = 604.0 / 6.0;
 pub const ICON_SIZE: f32 = 40.0;
@@ -94,6 +105,71 @@ pub fn letters(st: &State) -> Vec<(char, f32)> {
 fn searching(st: &State) -> bool {
     !st.draft(Field::Search).trim().is_empty()
 }
+fn win11(st: &State) -> bool {
+    st.cfg.search.start_style == StartStyle::Win11
+}
+fn cat_card_side(area_w: f32) -> f32 {
+    ((area_w - (CAT_GRID_COLS - 1) as f32 * CAT_GAP_X) / CAT_GRID_COLS as f32).max(110.0)
+}
+fn overlay_card_rect(panel: Rect) -> Rect {
+    let w = (panel.w - 84.0).clamp(260.0, 580.0);
+    let h = (panel.h - 110.0).clamp(220.0, 480.0);
+    panel.center(w, h)
+}
+fn ranked_categories(st: &State) -> Vec<(Category, Vec<usize>)> {
+    let all = listed(st);
+    let now = st.now;
+    group_by_category_ranked(&all, |a| (&a.id, &a.name, &a.target, &a.folder), |a| st.usage.frecency(&a.id, now))
+}
+fn category_entries(st: &State, cat: Category) -> Vec<StartEntry> {
+    let all = listed(st);
+    let idxs = ranked_categories(st).into_iter().find(|(c, _)| *c == cat).map(|(_, v)| v).unwrap_or_default();
+    collapse_folders(&idxs, &all, |a| &a.folder)
+}
+fn cat_folder_apps(st: &State, folder: &str) -> Vec<usize> {
+    let all = listed(st);
+    let now = st.now;
+    let key = folder.to_lowercase();
+    let mut idxs: Vec<usize> = all.iter().enumerate().filter(|(_, a)| a.folder.to_lowercase() == key).map(|(i, _)| i).collect();
+    idxs.sort_by(|&a, &b| st.usage.frecency(&all[b].id, now).total_cmp(&st.usage.frecency(&all[a].id, now)).then_with(|| a.cmp(&b)));
+    idxs
+}
+fn modal_key(st: &State) -> String {
+    if let Some(folder) = &st.start_cat_folder {
+        format!("folder:{folder}")
+    } else if let Some(cat) = st.start_category {
+        format!("cat:{cat:?}")
+    } else {
+        String::new()
+    }
+}
+fn overlay_height(st: &State) -> f32 {
+    let count = if let Some(folder) = &st.start_cat_folder {
+        cat_folder_apps(st, folder).len()
+    } else if let Some(cat) = st.start_category {
+        category_entries(st, cat).len()
+    } else {
+        0
+    };
+    count.div_ceil(OVERLAY_COLS).max(1) as f32 * OVERLAY_TILE + 8.0
+}
+fn win11_body_height(st: &State, area_w: f32) -> f32 {
+    let mut h = pins_height(st, usize::MAX) + files_height(st);
+    let all = listed(st);
+    if !all.is_empty() {
+        h += HEADING;
+        h += match st.cfg.search.apps_as {
+            AppsAs::Category => {
+                let groups = ranked_categories(st);
+                let side = cat_card_side(area_w);
+                groups.len().div_ceil(CAT_GRID_COLS) as f32 * (side + CAT_LABEL_H + CAT_GAP_Y)
+            }
+            AppsAs::Grid => all.len().div_ceil(cols(st, false)) as f32 * TILE,
+            AppsAs::List => rows(st).iter().map(row_height).sum::<f32>(),
+        };
+    }
+    h
+}
 
 /// Of the pins with their heading, up to that many rows of them.
 fn pins_height(st: &State, most: usize) -> f32 {
@@ -142,6 +218,12 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
 }
 /// While nothing is looked for.
 fn rest(st: &State, ctx: Ctx) -> (f32, f32) {
+    if win11(st) {
+        let w = WIN11_W.min(ctx.w - 24.0);
+        let max_h = (ctx.h - 64.0).min(780.0);
+        let h = (WIN11_PAD + 44.0 + 12.0 + win11_body_height(st, w - 2.0 * WIN11_PAD) + 10.0 + 44.0 + WIN11_PAD - 6.0).min(max_h);
+        return (w, h);
+    }
     let w = 2.0 * PAD + shape(st).0 as f32 * COLUMN;
     // In the middle of the screen it leaves the bar alone.
     let room = ctx.h - if st.cfg.search.start_at == StartAt::Middle { (2.0 * crate::layout::strip(st)).max(120.0) } else { 24.0 };
@@ -155,15 +237,21 @@ pub fn middle(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
 
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
-    ui.field(a.cut_top(48.0), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), 15.0);
+    let panel = ui.p.area();
+    let is_w11 = win11(st) && !searching(st);
+    let pad = if is_w11 { WIN11_PAD } else { PAD };
+    let mut a = panel.inset(pad, if is_w11 { pad - 4.0 } else { pad });
+    ui.field(a.cut_top(if is_w11 { 44.0 } else { 48.0 }), Field::Search, tr("Search apps, files and the web"), Some(g::SEARCH), if is_w11 { 14.5 } else { 15.0 });
     a.cut_top(12.0);
     if searching(st) {
         return results(ui, a);
     }
-    let mut foot = a.cut_bottom(40.0);
+    let mut foot = a.cut_bottom(if is_w11 { 44.0 } else { 40.0 });
     a.cut_bottom(10.0);
-    ui.out.body = Some((a, list_height(st)));
+    ui.out.body = Some((a, if is_w11 { win11_body_height(st, a.w) } else { list_height(st) }));
+    if is_w11 && (st.start_category.is_some() || st.start_cat_folder.is_some()) {
+        ui.out.modal = Some(ModalSpec { key: modal_key(st), card: overlay_card_rect(panel), origin: st.start_origin, scrim: 0.48, dismiss: Act::StartCategory(None) });
+    }
 
     // From the right. The first one behind a menu, so that no single click turns the computer off.
     let mut buttons =
@@ -416,6 +504,9 @@ pub fn body(ui: &mut Ui) {
         return list(ui, a);
     }
     if st.cfg.search.apps_as == AppsAs::Category {
+        if win11(st) {
+            return categories_win11(ui, a);
+        }
         return categories(ui, a);
     }
     let cols = cols(st, false);
@@ -454,6 +545,150 @@ fn list(ui: &mut Ui, mut a: Rect) {
                 ui.spot(r, &app.name, 12.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
                 app_icon(ui, pic.offset(by, 0.0), &app.id);
                 ui.text(&app.name, rect(text.x + by, r.y, text.w - by, r.h), 13.0, 400, c.text);
+            }
+        }
+    }
+}
+
+fn categories_win11(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let all = listed(st);
+    let side = cat_card_side(a.w);
+    let groups = ranked_categories(st);
+    for row_groups in groups.chunks(CAT_GRID_COLS) {
+        let row_r = a.cut_top(side + CAT_LABEL_H + CAT_GAP_Y);
+        let cols_r = row_r.columns(CAT_GRID_COLS, CAT_GAP_X);
+        for ((cat, idxs), col_r) in row_groups.iter().zip(cols_r) {
+            let entries = collapse_folders(idxs, &all, |app| &app.folder);
+            let card_r = rect(col_r.x, col_r.y, col_r.w, side);
+            let label_r = rect(col_r.x, card_r.bottom() + 4.0, col_r.w, CAT_LABEL_H - 4.0);
+            ui.p.fill(card_r, 14.0, c.card);
+            ui.p.stroke(card_r, 14.0, 1.0, c.line);
+            ui.center(tr(cat.name()), label_r, 12.5, 400, c.text);
+            // Register category spot FIRST so individual large app icons added after it win hit-testing (rposition).
+            let open_cat = rect(col_r.x, col_r.y, col_r.w, side + CAT_LABEL_H);
+            ui.spot(open_cat, tr(cat.name()), 14.0, Act::StartCategory(Some(*cat))).glow = Some(14.0);
+
+            let mut inner = card_r.inset(16.0, 16.0);
+            let gap = 12.0;
+            let q_h = (inner.h - gap) / 2.0;
+            let top_cols = inner.cut_top(q_h).columns(2, gap);
+            inner.cut_top(gap);
+            let bot_cols = inner.cut_top(q_h).columns(2, gap);
+            let quads = [top_cols[0], top_cols[1], bot_cols[0], bot_cols[1]];
+            let big = (q_h - 14.0).clamp(24.0, CAT_BIG_ICON_MAX);
+            let has_cluster = entries.len() > 4;
+
+            for (slot, &qr) in quads.iter().enumerate() {
+                if slot == 3 && has_cluster {
+                    let mut mini = qr.inset(4.0, 4.0);
+                    let mgap = 4.0;
+                    let mh = (mini.h - mgap) / 2.0;
+                    let mt = mini.cut_top(mh).columns(2, mgap);
+                    mini.cut_top(mgap);
+                    let mb = mini.cut_top(mh).columns(2, mgap);
+                    let minis = [mt[0], mt[1], mb[0], mb[1]];
+                    let icon_sz = (mh - 4.0).clamp(12.0, CAT_MINI_ICON_MAX);
+                    for (&mr, entry) in minis.iter().zip(entries.iter().skip(3).take(4)) {
+                        let idx = match entry {
+                            StartEntry::App(i) => Some(*i),
+                            StartEntry::Folder { items, .. } => items.first().copied(),
+                        };
+                        if let Some(idx) = idx {
+                            app_icon(ui, mr.center(icon_sz, icon_sz), &all[idx].id);
+                        }
+                    }
+                    ui.spot(qr, tr(cat.name()), 10.0, Act::StartCategory(Some(*cat)));
+                } else if let Some(entry) = entries.get(slot) {
+                    match entry {
+                        StartEntry::App(idx) => {
+                            let app = all[*idx];
+                            ui.spot(qr, &app.name, 10.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                            app_icon(ui, qr.center(big, big), &app.id);
+                        }
+                        StartEntry::Folder { name, items } => {
+                            ui.spot(qr, name, 10.0, Act::StartCatFolder(Some(*cat), Some(name.clone())));
+                            folder_icon_compact(ui, qr, big, items.iter().map(|i| all[*i].id.as_str()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn folder_icon_compact<'a>(ui: &Ui, r: Rect, size: f32, apps: impl Iterator<Item = &'a str> + Clone) {
+    let box_r = r.center(size, size);
+    // Keep folder background unified with the Start menu card theme.
+    ui.p.fill(box_r, (size * 0.28).max(6.0), ui.c.card);
+    ui.p.stroke(box_r, (size * 0.28).max(6.0), 1.0, ui.c.line);
+    let inner = box_r.inset(4.0, 4.0);
+    let icon_sz = ((inner.w - 3.0) / 2.0).max(8.0);
+    let coords = [(0.0, 0.0), (icon_sz + 3.0, 0.0), (0.0, icon_sz + 3.0), (icon_sz + 3.0, icon_sz + 3.0)];
+    for ((dx, dy), id) in coords.into_iter().zip(apps.take(4)) {
+        app_icon(ui, rect(inner.x + dx, inner.y + dy, icon_sz, icon_sz), id);
+    }
+}
+
+fn tile_win11(ui: &mut Ui, r: Rect, id: &str, icon_sz: f32) {
+    let name = ui.st.app_name(id);
+    let q = r.inset(4.0, 3.0);
+    ui.spot(q, &name, 14.0, Act::Launch(id.into())).alt = Act::Open(What::Menu(Menu::StartApp(id.into())));
+    app_icon(ui, rect(q.cx() - icon_sz / 2.0, q.y + 12.0, icon_sz, icon_sz), id);
+    tile_name(ui, r, &name);
+}
+
+/// Floating Category / `.lnk` Subfolder modal card chrome in card-local coordinates.
+pub fn modal_draw(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let card = ui.p.area();
+    ui.p.fill(card, 20.0, c.solid.alpha(0.96));
+    ui.p.stroke(card, 20.0, 1.0, c.line);
+    let title = if let Some(folder) = &st.start_cat_folder {
+        folder.clone()
+    } else if let Some(cat) = st.start_category {
+        tr(cat.name()).to_string()
+    } else {
+        String::new()
+    };
+    let mut inner = card.inset(20.0, 14.0);
+    let mut head = inner.cut_top(42.0);
+    ui.icon_button(head.cut_right(32.0).center(30.0, 30.0), g::CLOSE, tr("Close"), Act::StartCategory(None));
+    if st.start_cat_folder.is_some() && st.start_category.is_some() {
+        ui.icon_button(head.cut_left(30.0).center(28.0, 28.0), g::BACK, tr("Back"), Act::StartCatFolder(st.start_category, None));
+        head.cut_left(6.0);
+    }
+    ui.text(&title, head, 16.0, 600, c.text);
+    inner.cut_top(6.0);
+    ui.out.body = Some((inner, overlay_height(st)));
+}
+
+/// Floating Category / `.lnk` Subfolder modal scrolled body.
+pub fn modal_body(ui: &mut Ui) {
+    let st = ui.st;
+    let all = listed(st);
+    let mut a = ui.p.area();
+    if let Some(folder) = &st.start_cat_folder {
+        let idxs = cat_folder_apps(st, folder);
+        for chunk in idxs.chunks(OVERLAY_COLS) {
+            for (&idx, r) in chunk.iter().zip(a.cut_top(OVERLAY_TILE).columns(OVERLAY_COLS, 2.0)) {
+                tile_win11(ui, r, &all[idx].id, 38.0);
+            }
+        }
+        return;
+    }
+    let Some(cat) = st.start_category else { return };
+    let entries = category_entries(st, cat);
+    for chunk in entries.chunks(OVERLAY_COLS) {
+        for (entry, r) in chunk.iter().zip(a.cut_top(OVERLAY_TILE).columns(OVERLAY_COLS, 2.0)) {
+            match entry {
+                StartEntry::App(idx) => tile_win11(ui, r, &all[*idx].id, 38.0),
+                StartEntry::Folder { name, items } => {
+                    let q = r.inset(4.0, 3.0);
+                    ui.spot(q, name, 14.0, Act::StartCatFolder(Some(cat), Some(name.clone())));
+                    folder_icon_compact(ui, rect(q.x, q.y + 10.0, q.w, 42.0), 38.0, items.iter().map(|i| all[*i].id.as_str()));
+                    tile_name(ui, r, name);
+                }
             }
         }
     }

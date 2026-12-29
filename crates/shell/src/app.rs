@@ -2202,6 +2202,9 @@ impl App {
         self.grab = crate::input::Grab::None;
         self.st.pin_drag = None;
         self.st.start_folder = None;
+        self.st.start_category = None;
+        self.st.start_cat_folder = None;
+        self.st.start_origin = None;
         self.cancel(Tick::StartGroup);
         self.st.tray_drag = None;
         self.gfx.recover();
@@ -2785,6 +2788,9 @@ impl App {
         }
         if what != What::Start {
             self.st.start_folder = None;
+            self.st.start_category = None;
+            self.st.start_cat_folder = None;
+            self.st.start_origin = None;
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -2896,6 +2902,9 @@ impl App {
         match w {
             What::Start => {
                 self.st.start_folder = None;
+                self.st.start_category = None;
+                self.st.start_cat_folder = None;
+                self.st.start_origin = None;
                 self.st.search_tab = smooth_core::search::SearchTab::All;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
@@ -2993,6 +3002,9 @@ impl App {
         self.commit_field();
         self.set_field(None);
         self.st.start_folder = None;
+        self.st.start_category = None;
+        self.st.start_cat_folder = None;
+        self.st.start_origin = None;
         self.forget_password();
         self.st.only = None;
         if matches!(p.what, What::Welcome(_)) && !self.st.cfg.general.welcomed {

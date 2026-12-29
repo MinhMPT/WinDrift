@@ -309,6 +309,20 @@ pub fn body(ui: &mut Ui, w: &What) {
     }
 }
 
+/// Chrome of a floating modal overlay rendered above a panel.
+pub fn modal_draw(ui: &mut Ui, w: &What) {
+    if *w == What::Start {
+        start::modal_draw(ui);
+    }
+}
+
+/// Scrolled body inside a floating modal overlay.
+pub fn modal_body(ui: &mut Ui, w: &What) {
+    if *w == What::Start {
+        start::modal_body(ui);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

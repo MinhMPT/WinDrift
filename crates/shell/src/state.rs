@@ -304,6 +304,10 @@ pub enum Act {
     TakePins,
     /// Open or close a folder in the list of all apps.
     AppFolder(String),
+    /// Open or close a Windows 11 25H2 Category modal inside Start.
+    StartCategory(Option<smooth_core::start_cat::Category>),
+    /// Open or close a `.lnk` subfolder modal inside a Start Category.
+    StartCatFolder(Option<smooth_core::start_cat::Category>, Option<String>),
     /// Go to a letter in all apps.
     Letter(char),
     MoveOut(u32, String),
@@ -817,6 +821,12 @@ pub struct State {
     /// First-seen order of window handles for `PreviewOrder::Opened`.
     pub win_order: Vec<isize>,
     pub start_folder: Option<u32>,
+    /// Open Category modal in `StartStyle::Win11`.
+    pub start_category: Option<smooth_core::start_cat::Category>,
+    /// Open `.lnk` subfolder modal inside a Category.
+    pub start_cat_folder: Option<String>,
+    /// Card rectangle (in Start panel logical coords) that opened the modal.
+    pub start_origin: Option<smooth_core::Rect>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
     pub pin_drag: Option<smooth_core::start::Drag>,
@@ -1026,6 +1036,9 @@ impl State {
             search_tab: smooth_core::search::SearchTab::All,
             win_order: vec![],
             start_folder: None,
+            start_category: None,
+            start_cat_folder: None,
+            start_origin: None,
             open_folders: Default::default(),
             pin_drag: None,
             clips: vec![],

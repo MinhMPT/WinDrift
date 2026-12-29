@@ -228,6 +228,16 @@ impl PartialEq for Drawn {
 }
 
 /// Everything a view declares besides what it paints.
+/// Floating modal card declared by a view, animated over its parent surface behind a dim scrim.
+#[derive(Clone)]
+pub struct ModalSpec {
+    pub key: String,
+    pub card: Rect,
+    pub origin: Option<Rect>,
+    pub scrim: f32,
+    pub dismiss: Act,
+}
+
 #[derive(Default, Clone)]
 pub struct Out {
     pub spots: Vec<Spot>,
@@ -237,6 +247,8 @@ pub struct Out {
     pub body: Option<(Rect, f32)>,
     /// The same for the list of the day.
     pub day: Option<(Rect, f32)>,
+    /// Optional floating modal card rendered above the page with its own scrolled body.
+    pub modal: Option<ModalSpec>,
     /// Where the wheel turns the leaves of the calendar.
     pub leaves: Option<Rect>,
     pub caret: Option<Rect>,
