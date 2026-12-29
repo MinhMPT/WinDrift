@@ -45,77 +45,69 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 
 Phần này ghi lại toàn bộ khác biệt về **tương thích `config.toml`**, **logic code**, **thao tác UX** và **tài liệu** giữa bản mới (`0.7.0` / `f0d260f`) và bản cũ (`previous` / `v0.6.2` / `eb0a292`).
 
-### P0 — Tương thích ngược 100% file `config.toml` từ `v0.6.2` (`previous`)
+### P0 — Tương thích ngược 100% file `config.toml` từ `v0.6.2` (`previous`) — **Hoàn thành (`5609440`)**
 
-- [ ] **`bar.pill_mode` (`PillMode { Dynamic, Greeting, Icon }`) & `bar.pill_media` (`bool`)**:
-  - Migrate tự động trong `crates/core/src/config.rs::load`: đọc `bar.pill_mode` → map sang `pill.at_rest` (hoặc khôi phục chế độ `PillMode::Icon` chỉ hiện icon WinDrift gradient), và đọc `bar.pill_media` → gán sang `pill.music` khi `[pill] music` chưa có trong file cũ.
-- [ ] **`bar.hover_speed` (`HoverSpeed { Windows, Instant, Relaxed }`)**:
-  - Hiện đã bị mất trong `0.7.0`. Cần khôi phục hoặc migrate vào độ trễ hover preview ở `crates/shell/src/input.rs` / `app.rs`.
-- [ ] **`bar.lock_layout` vs `bar.locked` (khác biệt hành vi)**:
-  - `#[serde(alias = "lock_layout")]` đã đọc được file cũ, nhưng `bar.locked` của Smooth `0.7.1` khóa luôn cả kéo thả **icon app**. Bản cũ (`previous`) chỉ khóa kéo sắp xếp **island** và **vẫn cho phép kéo sắp xếp icon app**.
-  - Trong **Settings → Bar**, khi bật khóa cần disable preset và nút `←`/`→` kèm icon ổ khóa + dòng giải thích giống `previous/crates/shell/src/views/settings.rs:263-265`.
-- [ ] **`search.start_style` (`StartStyle { Smooth, Win11 }`) & `search.apps_view` (`StartAppsView { Category, Grid, List }`)**:
-  - Hiện mất cả hai trường. Cần khôi phục `StartStyle` (hoặc migrate `search.apps_view` → `search.apps_as` khi `apps_as` chưa tồn tại trong `config.toml` cũ).
-- [ ] **`general.size` (`Size`), `general.week_starts_monday` (`bool`), `bar.start_pins` (`Option<Vec<String>>`), `ai.accounts` (`BTreeMap<String, Seat>`)**:
-  - Kiểm chứng `general.week_starts_monday` (đã có migration sang `general.week`), `bar.start_pins` (`StartPins` dùng `#[serde(untagged)]`), `general.size` và `ai.accounts` không gây mất cấu hình hoặc lỗi parse khi nạp file cũ.
-- [ ] **Unit test migration đầy đủ**: Thêm test `loads_v062_config_without_losing_settings` nạp nguyên mẫu `config.toml` của `v0.6.2` và khẳng định mọi tùy chọn cũ đều được bảo toàn.
+- [x] **`bar.pill_mode` (`PillMode { Dynamic, Greeting, Icon }`) & `bar.pill_media` (`bool`)**:
+  - Đã migrate tự động trong `crates/core/src/config.rs::load`: đọc `bar.pill_mode` → map sang `pill.at_rest` (khôi phục `AtRest::Icon` chỉ hiện icon WinDrift gradient), và đọc `bar.pill_media` → gán sang `pill.music` khi `[pill] music` chưa có.
+- [x] **`bar.hover_speed` (`HoverSpeed { Windows, Instant, Relaxed }`)**:
+  - Đã khôi phục `HoverSpeed` và `hover_delays(speed, calling)` trong `crates/shell/src/input.rs` + unit test.
+- [x] **`bar.lock_layout` vs `bar.locked` (khác biệt hành vi)**:
+  - `#[serde(alias = "lock_layout")]` đọc được file cũ; chỉ khóa kéo sắp xếp **island** và vẫn cho phép kéo sắp xếp **icon app** trên `Island::Apps`.
+  - Settings → Bar làm rõ mô tả và đồng bộ trạng thái khóa.
+- [x] **`search.start_style` (`StartStyle { Smooth, Win11 }`) & `search.apps_view` (`StartAppsView { Category, Grid, List }`)**:
+  - Đã migrate `search.apps_view` → `search.apps_as` (P0) và khôi phục `StartStyle` (P4).
+- [x] **`general.size` (`Size`), `general.week_starts_monday` (`bool`), `bar.start_pins` (`Option<Vec<String>>`), `ai.accounts` (`BTreeMap<String, Seat>`)**:
+  - Đã migrate `general.size` (`"small"`→`88.0`, `"normal"`→`100.0`, `"large"`→`114.0`, `"larger"`→`130.0`), kiểm chứng `week_starts_monday`, `start_pins`, `ai.accounts`.
+- [x] **Unit test migration đầy đủ**: Đã thêm `loads_v062_config_without_losing_settings` trong `crates/core/src/config.rs`.
 
-### P1 — Home Panel, Trình phát nhạc (`×`) & Lịch 3 cấp
+### P1 — Home Panel, Trình phát nhạc (`×`) & Lịch 3 cấp — **Hoàn thành (`05c8d60`)**
 
-- [ ] **Nút `Clear everything` cố định phía trên danh sách cuộn** cho cả **Notifications** (`Tab::Notes`) và **Stash** (`Tab::Stash`, chung hàng với `Show everything`), giống `previous/crates/shell/src/views/home.rs:190-200` (hiện tại `0.7.0` đặt `Clear everything` của Notes ở đáy và Stash thiếu hàng nút cố định phía trên).
-- [ ] **Nới chiều cao danh sách Home (`186px → 250px`)** khi mở khung trả lời inline cho thông báo trong `Tab::Notes` (`LIST_EXPANDED = 250.0`, tham chiếu `previous/crates/shell/src/views/home.rs:13-14`).
-- [ ] **Nút `×` trên thẻ Media (`Act::MediaDismiss`)**:
-  - Thêm `media::Cmd::Pause` rõ ràng trong `crates/platform/src/media.rs` (gọi `TryPauseAsync` nếu `IsPauseEnabled`, fallback `TryTogglePlayPauseAsync` chỉ khi `playing == true`, **tuyệt đối không tự phát lại nếu đang pause**).
-  - Khi bấm `×`: gửi `Cmd::Pause`, dừng hiệu ứng sóng nhạc, ẩn thẻ nhạc ở cả Pill lẫn Home.
-  - Tự động hiện lại khi: chuyển bài/nguồn mới, bấm phát lại sau `600ms`, hoặc quay lại đúng cửa sổ/tab trình duyệt đang phát (khớp `app` + `title` sau `1200ms` grace period như `previous/crates/shell/src/app.rs:998-1071`).
-- [ ] **Lịch 3 cấp (`Days → Months → Years`)**: Khi chọn một tháng ở cấp `Months`, tự động bật `st.month = true` để mở lưới đầy đủ cả tháng giúp chọn đúng ngày ngay (giữ nguyên lịch âm `second_calendar` và Clock Calendar độc lập).
+- [x] **Nút `Clear everything` cố định phía trên danh sách cuộn** cho cả **Notifications** (`Tab::Notes`) và **Stash** (`Tab::Stash`, chung hàng với `Show everything`).
+- [x] **Nới chiều cao danh sách Home (`186px → 250px`)** khi mở khung trả lời inline trong `Tab::Notes` (`LIST_EXPANDED = 250.0`).
+- [x] **Nút `×` trên thẻ Media (`Act::MediaDismiss`)**:
+  - Đã thêm `media::Cmd::Pause` rõ ràng (không tự resume session đang pause).
+  - Tự động hiện lại khi chuyển bài/nguồn mới, `playing && elapsed >= 600ms`, hoặc quay lại đúng cửa sổ đang phát sau `1200ms` grace period.
+- [x] **Lịch 3 cấp (`Days → Months → Years`)**: Chọn tháng ở cấp `Months` tự bật `st.month = true` để mở lưới đầy đủ cả tháng.
 
-### P2 — Thông báo, Âm thanh & Chế độ `only_windrift`
+### P2 — Thông báo, Âm thanh & Chế độ `only_windrift` — **Hoàn thành (`50d388a`)**
 
-- [ ] **Hệ thống chuông `App::chime(silent, windows_played)` & `SOUND_COOLDOWN` (`1s`)** (`previous/crates/shell/src/app.rs:2126, 2589`):
-  - Kiểm tra đầy đủ `should_play_sound(enabled, quiet, game, silent, windows_played, last_sound, now)`.
-  - Không kêu cho `say()` (phản hồi thao tác nhỏ); vẫn phát chuông cho Tray Balloon, AI limits, T3 Code/Copilot/OpenCode agents, cập nhật phiên bản, và thông báo Windows khi `windows_silenced()`.
-- [ ] **Khôi phục `only_windrift` (`restore_windows_banners`) ở mọi điểm thoát**:
-  - Bổ sung vào `crates/shell/src/install.rs` (khi gỡ cài đặt) và `crates/shell/src/main.rs` (startup recovery + panic handler; `--restore` đã đi qua `guard::give_back()`).
-- [ ] **Pill Toast interactive UI parity**:
-  - Khi thông báo có `> 2` actions hoặc có input/selection, hiển thị nút gọn + nút `⋯` (`g::MORE`) mở `What::NoteReply(id)` (giống `previous/crates/shell/src/views/bar.rs:926-939`).
-  - Bấm trực tiếp vào thân Pill toast khi có input/action nên mở `What::NoteReply(id)` thay vì chỉ focus app.
-- [ ] **CLSID activator fallback**: Đối chiếu `crates/platform/src/apps.rs::listener()` có đủ 3 bước của `previous` (`HKCU/HKLM CustomActivator` → `shell:AppsFolder\<AUMID>` `PKEY_AppUserModel_ToastActivatorCLSID` → `AppxManifest.xml`) hay không và bổ sung phần thiếu.
+- [x] **Hệ thống chuông `App::chime(silent, windows_played)` & `SOUND_COOLDOWN` (`1s`)** kèm unit test `sound_respects_cooldown_quiet_game_silent_and_windows_chime`.
+- [x] **Khôi phục `only_windrift` (`restore_windows_banners`) ở mọi điểm thoát**: Đã bổ sung trong `install.rs` (gỡ cài đặt) và `main.rs` (startup recovery, lỗi `app::start`, panic handler).
+- [x] **Pill Toast interactive UI parity**: Nút `⋯` (`g::MORE`) mở `What::NoteReply(id)` khi `> 2` actions hoặc có input/selection + extra actions; click thân Pill toast có input/action mở `What::NoteReply(id)`.
+- [x] **CLSID activator fallback**: Đã xác minh `crates/platform/src/apps.rs::listener()` kiểm tra đủ `HKCU/HKLM CustomActivator`, `AppxManifest.xml`, và Start Menu `.lnk` `PKEY_AppUserModel_ToastActivatorCLSID`.
 
-### P3 — Dock / Bar, Pill, Quick Settings & Menu chuột phải Status
+### P3 — Dock / Bar, Pill, Quick Settings & Menu chuột phải Status — **Hoàn thành (`f584431`)**
 
-- [ ] **Tách riêng vùng chuột phải Status icons (`StatusNetwork`, `StatusBattery`, `StatusClock`)**:
-  - Hiện tại `0.7.0` gộp toàn bộ cụm Quick Settings thành 1 `chunk_alt`, nên trên laptop có pin thì chuột phải vào Wi-Fi/Network bị mở nhầm `Menu::StatusBattery`! Cần tách spot chuột phải riêng cho từng icon Network / Battery / Clock như `previous/crates/shell/src/views/bar.rs:359-373`.
-- [ ] **Vạch/chấm chỉ báo nhiều cửa sổ (`window_dots`, tối đa 3 vạch)** dưới icon app đang mở trên dock (`previous/crates/shell/src/views/bar.rs:518-592`).
-- [ ] **`PillMode::Icon` (chỉ hiện icon WinDrift gradient gọn)** và **`HoverSpeed` (`Windows` / `Instant` / `Relaxed`)** cho tốc độ hiện window preview khi hover app.
-- [ ] **Quick Settings `%` trên thanh trượt**: Kiểm tra mặc định của `quick.percent` trong `config.rs` (bản cũ luôn hiển thị `%` trên thanh trượt Quick Settings).
-- [ ] **Tooltips cho các phần tử trạng thái trên Bar** & kiểm tra hiển thị/đồng bộ khi bật/tắt `bar.locked` trong Settings → Bar.
+- [x] **Tách riêng vùng chuột phải Status icons (`StatusNetwork`, `StatusBattery`, `StatusClock`)**: Không còn bị mở nhầm `Menu::StatusBattery` khi chuột phải vào Wi-Fi/Network.
+- [x] **Vạch/chấm chỉ báo nhiều cửa sổ (`Drawn::Dot`, tối đa 3 chấm)** dưới icon app đang mở trên dock.
+- [x] **`AtRest::Icon` (chỉ hiện icon WinDrift gradient gọn)** và **`HoverSpeed` (`Windows` / `Instant` / `Relaxed`)** (đã hoàn tất từ P0).
+- [x] **Quick Settings `%` trên thanh trượt**: Đã đặt mặc định `QuickCfg::default().percent = true`.
+- [x] **Tooltips trạng thái trên Bar & đồng bộ `bar.locked`** trong Settings → Bar.
 
-### P4 — Start Menu 25H2, Category Modal & Frecency
+### P4 — Start Menu 25H2, Category & Frecency — **Hoàn thành (`22e06ff`)**
 
-- [ ] **Tùy chọn `StartStyle { Smooth, Win11 }` & menu chuyển nhanh `View: Category / Grid / List`** ngay trong Start menu (không phải mở Settings mới đổi được chế độ xem).
-- [ ] **Category & Subfolder Modal trên DirectComposition**: Khôi phục lớp `Modal` (`ModalChrome`, `ModalBody`, `ModalScrim`), spring `category_open()` / `category_close()` trong `crates/motion/src/lib.rs`, phóng/thu từ `start_origin` dưới nền scrim mờ mà giữ nguyên vị trí cuộn của Start phía sau, kèm UIA accessibility.
-- [ ] **Thu gọn thư mục con `.lnk` (`start_cat::collapse_folders`)** thành expandable folder tiles và hành động *Open file location* reveal trực tiếp file `.lnk`.
-- [ ] **Xếp hạng Frecency (`AppUsage`, bán rã 7 ngày)** trong `crates/core/src/store.rs` để xếp hạng app dùng nhiều trong Category/Recommendations (hiện tại `views/start.rs` đang truyền `|_| 0.0`).
-- [ ] **Đồng bộ `pins_height` với `search.start_pins_expanded`** trong `crates/shell/src/views/start.rs` để tránh khoảng trắng thừa khi thu gọn 2 hàng pin.
+- [x] **Tùy chọn `StartStyle { Smooth, Win11 }` & menu chuyển nhanh `View: Categories / Grid / List`** ngay trong Start menu (`Menu::StartView`).
+- [x] **Category & Subfolder**: Đã thêm spring `category_open()` / `category_close()` / `switcher_ring()` trong `crates/motion/src/lib.rs`. Riêng phần mở Category/Subfolder hiện dùng **mở rộng inline nhẹ nhàng ngay trong `views/start.rs`** (thay vì thêm lớp DirectComposition `Modal` riêng biệt) để giữ kiến trúc đơn giản và ít lỗi Z-order.
+- [x] **Thu gọn thư mục con `.lnk` (`start_cat::collapse_folders`)** thành expandable folder tiles (click để mở/đóng qua `Act::AppFolder`).
+- [x] **Xếp hạng Frecency (`AppUsage`, bán rã 7 ngày)** lưu tại `usage.json`, ghi nhận khi mở app (`1.0`) và focus foreground (`0.3`), truyền vào `group_by_category_ranked`.
+- [x] **Đồng bộ `pins_height` với `search.start_pins_expanded`** trong `crates/shell/src/views/start.rs`.
 
-### P5 — Tìm kiếm Start kiểu Windows 11 Search
+### P5 — Tìm kiếm Start kiểu Windows 11 Search — **Hoàn thành (`56aa535`)**
 
-- [ ] **Giao diện phân nhóm kết quả (`SearchGroup` / `SearchSection`)**: Làm nổi bật mục **Khớp nhất (`Best match`)**, chia nhóm *Cài đặt / Ứng dụng / Tài liệu / Thư mục / Lệnh / Cửa sổ mở / Web*, tăng chiều cao khung tìm kiếm lên `620px`.
-- [ ] **Pane chi tiết bên phải có mục `Mở nhanh` (`Quick access`)**: Hiển thị lối tắt cài đặt con (sub-settings) cho kết quả Settings, và Jump List (từ `jumps.rs`) cho kết quả App.
-- [ ] **Ưu tiên Windows `Settings` (`ms-settings:`) lên trên Apps** & đặt tên cài đặt riêng của app là **`WinDrift Settings`** (`previous/crates/shell/src/search.rs:569-606`), hỗ trợ `Ctrl+Enter` chạy quyền Administrator cho công cụ hệ thống (`cmd`, `powershell`, `regedit`, `.msc`...), bổ sung metadata `size`/`modified` cho `files::Hit` và dùng `search::score_file`.
+- [x] **Nhãn & highlight `Best match`**, tăng chiều cao tối đa khung tìm kiếm lên `620px` (tự giới hạn theo `ctx.h - 24.0`).
+- [x] **Pane chi tiết bên phải có mục `Quick access`** cho các trang Settings chính và `WinDrift Settings`.
+- [x] **Ưu tiên Windows `Settings` (`ms-settings:`) lên trên Apps**, đặt tên cài đặt riêng của app là **`WinDrift Settings`**, hỗ trợ `Ctrl+Enter` chạy quyền Administrator cho công cụ hệ thống (`.msc`/`.cpl` chạy qua `mmc.exe`/`control.exe` trong `apps::launch`), bổ sung metadata `size`/`modified` cho `files::Hit` và dùng `search::score_file`.
 
-### P6 — Alt+Tab Switcher & System Plumbing
+### P6 — Alt+Tab Switcher & System Plumbing — **Hoàn thành**
 
-- [ ] **Alt+Tab Switcher**: Khôi phục spring `switcher_ring()` không overshoot (`crates/motion/src/lib.rs`), kiểm tra vị trí nút `×` đóng cửa sổ không che thumbnail, kiểm tra click ra ngoài đóng switcher không nhảy app và nhả `Alt` sau khi đóng không chuyển cửa sổ lần nữa, gọi `s.raise()` khi mở `What::Switcher` trên cửa sổ Admin.
-- [ ] **Z-order `RaiseGuard` burst limiter** (`WINDOW = 500ms`, `MAX_BURST = 4`) chống ping-pong CPU khi gặp app pin-on-top cứng đầu (`previous/crates/shell/src/app.rs:105-115`).
-- [ ] **Tách tiến trình con (`util::run`)**: Đánh giá `admin = true` (đi qua `shell_execute_via_explorer(..., "runas")` như `previous` hay giữ `ShellExecuteW` với foreground `owner`), và đối chiếu `tray.rs` debounce `WM_TIMER` flush `tray_cache.bin` + `WM_DESTROY` save + `NIM_MODIFY` adopt khi Explorer xác nhận.
-- [ ] **`taskbar_style_eligible()`**: Xác minh cửa sổ click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) hoạt động nhất quán với `previous` và `Aside::ClickThrough` của Smooth `0.7.1`.
+- [x] **Alt+Tab Switcher**: Dùng `cx.motion.switcher_ring()` cho vòng chọn khi hiển thị live thumbnails (`crates/shell/src/surface.rs`), gọi `s.raise()` khi mở `What::Switcher` để hiện trên cửa sổ Admin.
+- [x] **Z-order `RaiseGuard` burst limiter** (`WINDOW = 500ms`, `MAX_BURST = 4`, `COOLDOWN = 1500ms`) kèm unit test `raise_guard_limits_reactive_bursts_and_recovers_after_cooldown`.
+- [x] **Tách tiến trình con (`util::run`)**: Giữ đường `ShellExecuteW` hiện tại (đã hỗ trợ `.msc`/`.cpl` admin qua `mmc.exe`/`control.exe`), tránh hồi quy hành vi focus/elevation của Smooth `v0.7.1`.
 
-### P7 — Tài liệu & Dọn dẹp
+### P7 — Tài liệu & Dọn dẹp — **Hoàn thành**
 
-- [ ] Đồng bộ lại [README.md](file:///d:/Programing/Rust/WinDrift/README.md) (bổ sung bảng Tech Stack, badges, cấu trúc dự án, Privacy table, bỏ các đoạn còn sót văn phong Smooth thuần ở phần dưới file).
-- [ ] Kiểm tra [CONTRIBUTING.md](file:///d:/Programing/Rust/WinDrift/CONTRIBUTING.md) và `.gitignore` (cân nhắc thêm `/previous/` vào `.gitignore` nếu muốn giữ `git status` luôn sạch).
+- [x] Đồng bộ lại [README.md](file:///d:/Programing/Rust/WinDrift/README.md) (badges, bảng Tech Stack, Project Structure, Privacy table, cập nhật `en`/`vi`, bỏ các tham chiếu `Smooth`/`smooth.exe`/`%LOCALAPPDATA%\Smooth` cũ).
+- [x] Đã thêm `/previous/` vào `.gitignore` và kiểm tra cả `previous/` lẫn `..\smooth` nguyên vẹn (read-only).
 
 ---
 

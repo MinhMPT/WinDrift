@@ -2,6 +2,13 @@
 <h1 align="center">WinDrift</h1>
 <p align="center">A Windows 11 shell built on <a href="https://github.com/fursonek/smooth">Smooth v0.7.1</a>: floating glass bar, Start &amp; Search, interactive notifications, live downloads, clipboard transforms, and AI quotas.</p>
 <p align="center"><a href="https://github.com/MinhMPT/WinDrift/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center">
+  <img src="https://img.shields.io/badge/WinDrift-0.7.0-0078D4?style=flat-square" alt="WinDrift 0.7.0">
+  <img src="https://img.shields.io/badge/Upstream-Smooth%20v0.7.1-5C2D91?style=flat-square" alt="Smooth v0.7.1">
+  <img src="https://img.shields.io/badge/Rust-1.90%2B-DEA584?style=flat-square&amp;logo=rust" alt="Rust 1.90+">
+  <img src="https://img.shields.io/badge/Windows%2011-x64%20%7C%20ARM64-00ADEF?style=flat-square&amp;logo=windows" alt="Windows 11 x64 | ARM64">
+  <img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square" alt="License GPL-3.0">
+</p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
@@ -31,7 +38,7 @@ the bottom, at the top or upright at one of the sides. It can hide by itself, al
 touch the edge of the screen and it comes out from under the pointer, spreading to both sides. If you like, it also comes out
 when a program wants you.
 
-Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
+Hover over a player on the bar to play, pause or skip tracks from its window preview. WinDrift shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
 
@@ -93,16 +100,14 @@ you do not need can be hidden, all under *Settings → Islands*.
 ![Light theme: weather, home panel and Start](docs/images/light.jpg)
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
-and no movement when Windows is told to show no animations, or when you switch them off in Smooth alone.
-While Windows saves energy, Smooth does too: calmer, with glass made from the wallpaper and nothing that keeps moving.
-If you use a contrast theme in Windows, Smooth takes on its colours, with plain backgrounds instead of glass and outlines around cards,
+and no movement when Windows is told to show no animations, or when you switch them off in WinDrift alone.
+While Windows saves energy, WinDrift does too: calmer, with glass made from the wallpaper and nothing that keeps moving.
+If you use a contrast theme in Windows, WinDrift takes on its colours, with plain backgrounds instead of glass and outlines around cards,
 buttons and fields.
 
-**Languages:** English, Bahasa Indonesia, Català, Čeština, Dansk, Deutsch, Eesti, Español, Français, Hrvatski, Italiano, Latviešu, Lietuvių,
-Magyar, Nederlands, Norsk bokmål, Polski, Português, Română, Slovenčina, Slovenščina, Srpski, Suomi, Svenska, Tiếng Việt, Türkçe, Ελληνικά,
-Български, Қазақша, Русский, Українська, العربية, فارسی, हिन्दी, বাংলা, ไทย, 日本語, 简体中文, 繁體中文 and 한국어. Arabic and Persian turn the layout around,
-from right to left. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word or another
-language is [a small change](CONTRIBUTING.md#languages).
+**Languages:** English (`en`) and Tiếng Việt (`vi`), including accentless Vietnamese search keywords, quick-add parsing, and OTP detection.
+WinDrift follows the display language of Windows, or the one you choose under *Settings → General*. A better word is
+[a small change](CONTRIBUTING.md#languages).
 
 | Keys | |
 |---|---|
@@ -153,8 +158,9 @@ select the count to see the rest in quick settings. If a click on an app that on
 in a small panel at the bar instead.
 
 If a message shows twice, as a banner of Windows and in the pill, choose one of them under *Settings → Notifications*. To keep the pill,
-switch on *Hide the banners of Windows*. To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
-leave its notifications in the notification center on: Smooth reads them there.
+switch on *Hide the banners of Windows* (or enable *Suppress Windows banners via Do Not Disturb*, which restores Windows settings automatically on exit).
+To keep the banners, set *Show new ones* to *Off*. If you turn off the banners of an app in Windows itself,
+leave its notifications in the notification center on: WinDrift reads them there.
 
 A right click on a message, in the pill or in the home panel, keeps its app quiet from then on. If it only said that a window or an icon flashes, that
 alone can be ignored. *Settings → Notifications* lists both.
@@ -164,49 +170,46 @@ alone can be ignored. *Settings → Notifications* lists both.
 Replacing a part of the system is only acceptable if it can never leave you without one.
 
 - What the taskbar was like is written down **before** it is hidden.
-- A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree, that one
-  puts the taskbar back. After a crash it also starts Smooth again, unless it had been running for less than a minute.
-- No system file is touched, nothing is injected into other programs, no administrator rights are needed.
-- If all else fails: `smooth --restore`.
+- A second, tiny process waits for the first. When WinDrift quits, crashes or is killed, even together with its process tree, that one
+  puts the taskbar back (and restores Windows banner settings). After a crash it also starts WinDrift again, unless it had been running for less than a minute.
+- No system file is touched, nothing is injected into other programs, no administrator rights are needed for normal use.
+- If all else fails: `windrift --restore`.
 
 ## Getting it
 
-Download `smooth.exe` from the [latest release](https://github.com/fursonek/smooth/releases/latest), or `smooth-arm64.exe` for a PC with
+Download `windrift.exe` from the [latest release](https://github.com/MinhMPT/WinDrift/releases/latest), or `windrift-arm64.exe` for a PC with
 an ARM processor. It is one file:
 
 ```
-smooth.exe --try        beside the Windows taskbar, no keys taken
-smooth.exe              the real thing
-smooth.exe --install    copies it to your programs, with a shortcut
+windrift.exe --try        beside the Windows taskbar, no keys taken
+windrift.exe              the real thing
+windrift.exe --install    copies it to your programs, with a shortcut
 ```
 
-The last one is also a button under *Settings → General* while Smooth is not installed.
+The last one is also a button under *Settings → General* while WinDrift is not installed.
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
-Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
+The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) (1.90+) and the
+Visual Studio C++ build tools, and run `cargo build --release -p smooth-shell`; the program is then in `target\release\windrift.exe`.
 
 **If Microsoft Defender calls it a trojan**, first check that your file is the published one. In PowerShell, this should print the sum
-that the [release page](https://github.com/fursonek/smooth/releases) shows next to the file:
+that the [release page](https://github.com/MinhMPT/WinDrift/releases) shows next to the file:
 
 ```
-(Get-FileHash .\smooth.exe -Algorithm SHA256).Hash
+(Get-FileHash .\windrift.exe -Algorithm SHA256).Hash
 ```
 
 If it differs, do not run the file. If it is the same, you have the published file, and Microsoft can look at it again: send it as
 a [suspected false alarm](https://www.microsoft.com/wdsi/filesubmission), with the name Defender gave. Names that end in `!ml` come from
 machine learning and not from a known virus, but only Microsoft can take the detection back. Please leave Defender switched on.
 
-From 0.6.0 on, each release also carries a proof that GitHub built it from this source:
-`gh attestation verify smooth.exe -R fursonek/smooth`.
-
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand, and a change counts as soon as the file is saved. They are only deleted if you say so.
+`%LOCALAPPDATA%\WinDrift` (with fallback reading of legacy `SMOOTH_HOME` / `%LOCALAPPDATA%\Smooth` data); `config.toml` from WinDrift `v0.6.2` continues to work directly with automatic migrations, and edits apply as soon as the file is saved. They are only deleted if you say so.
 *Settings → Privacy* writes the settings into a file for another PC, and reads them from one.
 
-Needs Windows 11, on x64 or ARM64. It is made on build 26300 and used on others.
+Needs Windows 11, on x64 or ARM64.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
-it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
+it. WinDrift is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
 again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
 ## What it costs
@@ -228,24 +231,24 @@ time at rest comes from reading the load for the islands every two seconds, and 
 ## Privacy
 
 There is no telemetry and no account. One thing is on from the start, and can be switched off under *Settings → About*: a few times a
-day Smooth asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
+day WinDrift asks GitHub whether there is a new version. GitHub sees what it sees of every visitor, an address and the name of the program. Everything
 else talks to the network only once you switch it on:
 
-| | |
+| Feature | What leaves your PC |
 |---|---|
-| New versions | nothing about you or your computer, to [GitHub](https://github.com/fursonek/smooth/releases) |
+| New versions | nothing about you or your computer, to [GitHub](https://github.com/MinhMPT/WinDrift/releases) |
 | Weather, and the air if you ask for it | what you type to find your town, then its coordinates (or those of where you are, to about a kilometre, if you choose that), to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
 | Lyrics | title and artist of each song you play, once, to [LRCLIB](https://lrclib.net) |
-| AI plan limits | the `https://` addresses you add, if any; Claude Code and Codex ask their own makers when you let Smooth start them |
+| AI plan limits | the `https://` addresses you add, if any; Claude Code, Codex, and Antigravity (`agy usage --json`) ask their own tools locally when enabled |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
 pin one. The clipboard list, pictures included, is a folder on your computer and nothing else, encrypted for your Windows account; a picture
 you drag out or open is an ordinary file from then on. The list can be switched off, and
 leaves out what password managers mark as private, and text that looks like an access key. AI plan limits come from files T3 Code, the Claude app, Codex and, if you
-switch it on, Orca keep on your computer and from the status line of Claude Code, which you can connect and disconnect in the settings. If you allow it there, Smooth
-also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; Smooth never signs in anywhere,
+switch it on, Orca keep on your computer, from the status line of Claude Code (which you can connect and disconnect in the settings), and from `agy usage --json` when Antigravity auto-quota is enabled (cached for 120s). If you allow it there, WinDrift
+also starts Claude Code and Codex now and then, hidden, to ask them how much is left. They use their own sign-in; WinDrift never signs in anywhere,
 and never reads the keys of another program. The pictures of people in notifications come from the list of notifications Windows keeps, which
 is only read while the home panel, the pill or login codes need it.
 
@@ -255,18 +258,18 @@ A program in the place of the taskbar sees more than most. None of this leaves y
   [a hook](crates/platform/src/keys.rs), which some virus scanners warn about. It knows which keys are down, picks out its shortcuts and lets the rest through;
   only while the window switcher is open it takes what you type there. It is gone once the Windows key, Alt+Tab, the volume keys, Win+V and *Small changes*
   are switched off. The colour picker has one of its own while you choose.
-- **Sound.** While the wave of the music is on the screen, Smooth measures what the speakers play. Nothing is kept but the height of five bars. It never
+- **Sound.** While the wave of the music is on the screen, WinDrift measures what the speakers play. Nothing is kept but the height of five bars. It never
   records a microphone or a camera, and only asks Windows which programs do.
-- **Screen.** Windows draws the previews of windows itself, without giving Smooth the pictures. Only the colour picker looks at the screen, at the one point
+- **Screen.** Windows draws the previews of windows itself, without giving WinDrift the pictures. Only the colour picker looks at the screen, at the one point
   under the pointer.
-- **Files of others.** The list of notifications of Windows, the recent files, the names of new downloads if you want to be told, the lists of games of Steam, and
-  what T3 Code, the Claude app, Codex, Copilot, OpenCode and Orca keep about limits and sessions. Changed are only the status line of Claude Code when you connect it, with a copy of the old
+- **Files of others.** The list of notifications of Windows, the recent files, the names of new downloads in Downloads (and any extra folder you configure), the lists of games of Steam, and
+  what T3 Code, the Claude app, Codex, Copilot, OpenCode, Antigravity and Orca keep about limits and sessions. Changed are only the status line of Claude Code when you connect it, with a copy of the old
   file beside it, and the shortcut to a recent file that you take off the list.
 
 ## Several accounts of Claude Code
 
 If you keep them apart with `CLAUDE_CONFIG_DIR`, each account shows up on its own, named after its folder: `.claude-work` is *Claude work*.
-Smooth connects one folder by itself. For the others, copy the `statusLine` part of that `settings.json` into theirs. Claude Code inside
+WinDrift connects one folder by itself. For the others, copy the `statusLine` part of that `settings.json` into theirs. Claude Code inside
 WSL can use the same command, with the path of Linux and `WSLENV=CLAUDE_CONFIG_DIR` in front of it.
 
 ## Limits from anywhere
@@ -296,9 +299,9 @@ Where you pay by use there is no share, only what is left. Give that instead, or
 `currency` is a code of three letters, or a word such as `credits`. `maker` names the service an account belongs to, so that accounts of one
 service stand together. What [DeepSeek](https://api-docs.deepseek.com/api/get-user-balance/) and
 [OpenRouter](https://openrouter.ai/docs/api/api-reference/credits/get-remaining-credits) answer to a question for the balance is understood as
-it is: a script that asks them every now and then and saves the answer is enough. The key stays with that script; Smooth has no place for one,
-and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way. Smooth does not start
-that one, because Google does not want other programs to.
+it is: a script that asks them every now and then and saves the answer is enough. The key stays with that script; WinDrift has no place for one,
+and it does not belong into an address either. What `agy usage --json` of Antigravity prints is understood in the same way, and can also be polled
+automatically via *Settings → AI limits* (120s cache).
 
 ## Known limits
 
@@ -306,24 +309,33 @@ that one, because Google does not want other programs to.
   administrator is in front.
 - Night light has no public interface. Its tile switches it as long as Windows writes it down the way it does today, and
   otherwise opens the page Windows has for it. Casting has none either, so that tile always opens the page.
-- While a program that runs as administrator is in front, Windows keeps its keys from normal programs, and some games do the same. The Start
-  menu of Windows may be seen there for a moment before the one of Smooth takes its place, and Alt+Tab is the one of Windows.
+- While a program that runs as administrator is in front, Windows keeps its keys from normal programs unless the optional elevated `--key-hook` helper is enabled under *Settings → General*. Without it, the Start menu of Windows may be seen briefly before WinDrift takes its place, and Alt+Tab falls back to Windows.
 - Some parts have only been tested with made-up data, because the computer they were written on does not have the hardware:
   battery, laptop brightness, joining a Wi-Fi network.
 - Touch screens have been tried on one computer only. Not tried at all: input method editors, games in exclusive full screen.
 
-## The code
+## Tech Stack
 
-| | |
+| Layer | Technology |
+|---|---|
+| Language | Rust 1.90+ (single native binary, ~4 MB release) |
+| Compositor & UI | Windows DirectComposition, Direct2D / DirectWrite (no WebView / Electron) |
+| Platform APIs | Win32 & WinRT (`windows-rs`), WASAPI, COM (`IShellWindows`, `INotificationActivationCallback`, `IQuietHoursSettings`) |
+| Security & Storage | DPAPI clipboard vault, atomic TOML/JSON config & `tray_cache.bin` |
+| Targets | Windows 11 (x64 & ARM64) |
+
+## Project Structure
+
+| Crate | Purpose |
 |---|---|
 | [`crates/motion`](crates/motion) | springs that can be interrupted at any moment |
 | [`crates/shapes`](crates/shapes) | colours, palettes from a wallpaper, rectangles |
 | [`crates/compose`](crates/compose) | glass, shadows, text and springs on the Windows compositor |
 | [`crates/core`](crates/core) | everything decided without asking Windows; fully unit-tested |
-| [`crates/platform`](crates/platform) | windows, sound, media, notifications, network, taskbar |
-| [`crates/shell`](crates/shell) | the program |
+| [`crates/platform`](crates/platform) | windows, sound, media, notifications, downloads, network, taskbar |
+| [`crates/shell`](crates/shell) | the `windrift.exe` program |
 
-[docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.
+[docs/DESIGN.md](docs/DESIGN.md) explains how it works and why. [docs/FORK_PLAN.md](docs/FORK_PLAN.md) tracks upstream Smooth `v0.7.1` and `v0.6.2` parity. [CONTRIBUTING.md](CONTRIBUTING.md) says how to change it.
 The film and the banner above are code too: see [`film`](film).
 
 ## Licence
@@ -331,4 +343,4 @@ The film and the banner above are code too: see [`film`](film).
 The program is free software under the [GNU GPL, version 3](LICENSE). `motion`, `shapes` and `compose` can be used in anything, under
 MIT or Apache 2.0. Weather data by [Open-Meteo](https://open-meteo.com), CC BY 4.0.
 
-Smooth is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.
+WinDrift is a fork of [Smooth](https://github.com/fursonek/smooth) (`v0.7.1`) and is an independent project, not affiliated with or endorsed by Microsoft. Windows is a trademark of Microsoft.
