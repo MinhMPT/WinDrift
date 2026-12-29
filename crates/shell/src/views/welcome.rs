@@ -50,7 +50,8 @@ pub fn draw(ui: &mut Ui, step: u8) {
             ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
             let e = st.cfg.bar.edge;
             let set = |e: Edge| Act::Set(Rc::new(move |c| c.bar.edge = e));
-            ui.segments(a.cut_top(42.0), &[(tr("Bottom").into(), e == Edge::Bottom, set(Edge::Bottom)), (tr("Top").into(), e == Edge::Top, set(Edge::Top))]);
+            let edges = [(tr("Bottom"), Edge::Bottom), (tr("Top"), Edge::Top), (tr("Left"), Edge::Left), (tr("Right"), Edge::Right)];
+            ui.segments(a.cut_top(42.0), &edges.map(|(name, to)| (name.into(), e == to, set(to))));
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(0)));
             ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(2)));
         }
@@ -85,7 +86,11 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
     ui.text(sub, a.cut_top(24.0), 13.5, 400, ui.c.dim);
     a.cut_top(18.0);
 }
-/// The sharp 4-pane WinDrift mark, tinted dynamically from the active theme/accent.
+/// The mark of the app: four drops around a point.
 pub fn mark(ui: &Ui, r: Rect) {
-    crate::ui::paint_mark(ui.p, ui.c.accent, ui.c.dark, r);
+    let c = ui.c;
+    let (s, gap) = (r.w * 0.46, r.w * 0.08);
+    for (i, col) in [c.accent, c.accent.mix(c.text, 0.55), c.accent.mix(c.text, 0.55), c.accent].into_iter().enumerate() {
+        ui.p.fill(rect(r.x + (i % 2) as f32 * (s + gap), r.y + (i / 2) as f32 * (s + gap), s, s), s * 0.38, col);
+    }
 }

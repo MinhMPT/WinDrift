@@ -1,459 +1,532 @@
-//! Grouping and categorization rules matching Windows 11 25H2's unified Start menu.
-use crate::search::fold;
-use std::collections::HashMap;
+//! The pinned grid in Start. Folder ids survive a rename, a move and changes to shortcuts.
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Category {
-    UtilitiesAndTools,
-    Productivity,
-    DeveloperTools,
-    Games,
-    Entertainment,
-    Creativity,
-    Accessibility,
-    Other,
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StartPins(pub Vec<Pin>);
+
+/// An app is still a string, so old lists of ids work as they are.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Pin {
+    App(String),
+    Folder(Folder),
 }
 
-impl Category {
-    pub const ALL: &'static [Category] =
-        &[Category::UtilitiesAndTools, Category::Productivity, Category::DeveloperTools, Category::Games, Category::Entertainment, Category::Creativity, Category::Accessibility, Category::Other];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Category::UtilitiesAndTools => "Utilities & Tools",
-            Category::Productivity => "Productivity",
-            Category::DeveloperTools => "Developer Tools",
-            Category::Games => "Games",
-            Category::Entertainment => "Entertainment",
-            Category::Creativity => "Creativity",
-            Category::Accessibility => "Accessibility",
-            Category::Other => "Other",
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: u32,
+    pub name: String,
+    pub apps: Vec<String>,
 }
 
-/// Minimum apps required before Windows 11 promotes a named category card instead of folding into Other.
-pub const MIN_CATEGORY_APPS: usize = 3;
-
-/// Either a standalone app or a collapsed Start Menu subfolder (e.g. WinRAR, Node.js).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StartEntry {
-    App(usize),
-    Folder { name: String, items: Vec<usize> },
+/// A drag refers to an item, never to its position in a list that may change under the pointer.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Tile {
+    App(String),
+    Folder(u32),
 }
 
-fn has_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|n| haystack.contains(n))
+/// A boundary before the given slot, or the shortcut at that slot in the displayed grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Between(usize),
+    Over(usize),
 }
 
-/// Classify an installed app into one of the 8 Windows 11 25H2 Start menu categories.
-pub fn classify(id: &str, name: &str, target: &str) -> Category {
-    classify_with_folder(id, name, target, "")
-}
-
-/// Classify an app using its Start Menu subfolder name when present so every shortcut inside
-/// a folder (e.g. WinRAR or Node.js) stays together in the same category.
-pub fn classify_with_folder(id: &str, name: &str, target: &str, folder: &str) -> Category {
-    let id_l = id.to_lowercase();
-    if id_l.starts_with("steam:") {
-        return Category::Games;
-    }
-    let hay = if folder.is_empty() { format!("{id_l} {} {}", name.to_lowercase(), target.to_lowercase()) } else { folder.to_lowercase() };
-    let cat = classify_text(&hay);
-    if cat == Category::Other && !folder.is_empty() {
-        classify_text(&format!("{id_l} {} {}", name.to_lowercase(), target.to_lowercase()))
-    } else {
-        cat
-    }
-}
-
-fn classify_text(hay: &str) -> Category {
-    if has_any(hay, &["magnifier", "narrator", "on-screen keyboard", "osk", "live captions", "voice access", "accessibility", "high contrast", "ease of access"]) {
-        return Category::Accessibility;
-    }
-    if has_any(
-        hay,
-        &[
-            "xbox",
-            "roblox",
-            "epic games",
-            "riot",
-            "battle.net",
-            "ubisoft",
-            "minecraft",
-            "solitaire",
-            "casual games",
-            "playnite",
-            "gog galaxy",
-            "steam",
-            "valorant",
-            "league of legends",
-            "genshin",
-            "game",
-            "delta force",
-            "tlauncher",
-        ],
-    ) {
-        return Category::Games;
-    }
-    if has_any(
-        hay,
-        &[
-            "visual studio",
-            "vscode",
-            "vs code",
-            "windows terminal",
-            "terminal",
-            "powershell",
-            "git",
-            "github",
-            "docker",
-            "antigravity",
-            "cursor",
-            "jetbrains",
-            "pycharm",
-            "intellij",
-            "webstorm",
-            "rider",
-            "clion",
-            "goland",
-            "rustrover",
-            "wsl",
-            "postman",
-            "sublime",
-            "notepad++",
-            "claude",
-            "codex",
-            "python",
-            "node.js",
-            "nodejs",
-            "android studio",
-            "neovim",
-            "mysql",
-            "dbeaver",
-            "cmake",
-            "msys2",
-            "anaconda",
-            "windows kits",
-            "java",
-        ],
-    ) {
-        return Category::DeveloperTools;
-    }
-    if has_any(
-        hay,
-        &[
-            "paint",
-            "photoshop",
-            "illustrator",
-            "figma",
-            "blender",
-            "clipchamp",
-            "camera",
-            "photos",
-            "obs",
-            "gimp",
-            "inkscape",
-            "premiere",
-            "after effects",
-            "davinci",
-            "canva",
-            "lightroom",
-            "audacity",
-            "sound recorder",
-            "krita",
-        ],
-    ) {
-        return Category::Creativity;
-    }
-    if has_any(hay, &["media player", "spotify", "vlc", "netflix", "disney", "prime video", "movies", "groove", "music", "apple tv", "itunes", "youtube", "twitch", "kodi", "foobar2000"]) {
-        return Category::Entertainment;
-    }
-    if has_any(
-        hay,
-        &[
-            "edge",
-            "chrome",
-            "firefox",
-            "brave",
-            "opera",
-            "vivaldi",
-            "arc",
-            "discord",
-            "slack",
-            "teams",
-            "telegram",
-            "zalo",
-            "whatsapp",
-            "zoom",
-            "skype",
-            "messenger",
-            "outlook",
-            "mail",
-            "word",
-            "excel",
-            "powerpoint",
-            "onenote",
-            "notion",
-            "obsidian",
-            "notepad",
-            "calendar",
-            "clock",
-            "to do",
-            "sticky notes",
-            "office",
-            "libreoffice",
-            "acrobat",
-            "onedrive",
-            "journal",
-            "copilot",
-            "linkedin",
-            "thunderbird",
-            "phone link",
-        ],
-    ) {
-        return Category::Productivity;
-    }
-    if has_any(
-        hay,
-        &[
-            "snipping tool",
-            "settings",
-            "calculator",
-            "file explorer",
-            "explorer.exe",
-            "control panel",
-            "task manager",
-            "registry editor",
-            "regedit",
-            "device manager",
-            "event viewer",
-            "disk cleanup",
-            "disk management",
-            "defrag",
-            "defender",
-            "windows security",
-            "command prompt",
-            "cmd.exe",
-            "7-zip",
-            "winrar",
-            "everything",
-            "powertoys",
-            "smooth",
-            "backup",
-            "microsoft store",
-            "quick assist",
-            "remote desktop",
-            "system information",
-            "resource monitor",
-            "character map",
-            "services",
-            "nvidia",
-            "geforce",
-            "realtek",
-            "scrcpy",
-            "autoclicker",
-            "macro",
-            "cpu-z",
-            "hwinfo",
-            "vmware",
-            "radmin",
-            "deskin",
-            "bcuninstaller",
-        ],
-    ) {
-        return Category::UtilitiesAndTools;
-    }
-    Category::Other
-}
-
-/// Group items by Windows 11 Start category (without frecency weighting).
-pub fn group_by_category<T>(items: &[T], get: impl Fn(&T) -> (&str, &str, &str)) -> Vec<(Category, Vec<usize>)> {
-    group_by_category_ranked(
-        items,
-        |x| {
-            let (id, name, target) = get(x);
-            (id, name, target, "")
-        },
-        |_| 0.0,
-    )
-}
-
-/// Group items by Windows 11 Start category and rank both apps within each category and the
-/// categories themselves (including `Other`) by descending frecency score.
-pub fn group_by_category_ranked<T>(items: &[T], get: impl Fn(&T) -> (&str, &str, &str, &str), score: impl Fn(&T) -> f64) -> Vec<(Category, Vec<usize>)> {
-    let mut buckets: Vec<(Category, Vec<usize>)> = Category::ALL.iter().copied().map(|c| (c, vec![])).collect();
-    for (idx, item) in items.iter().enumerate() {
-        let (id, name, target, folder) = get(item);
-        let cat = classify_with_folder(id, name, target, folder);
-        if let Some((_, list)) = buckets.iter_mut().find(|(c, _)| *c == cat) {
-            list.push(idx);
-        }
-    }
-    let mut other = vec![];
-    let mut out = vec![];
-    for (cat, list) in buckets {
-        if cat == Category::Other {
-            other.extend(list);
-        } else if list.len() >= MIN_CATEGORY_APPS {
-            out.push((cat, list));
+impl Zone {
+    /// Fractions of the cell width and height. Leave the gutters free for insertion.
+    pub fn at(slot: usize, x: f32, y: f32) -> Self {
+        if (0.25..=0.75).contains(&x) && (0.1..=0.9).contains(&y) {
+            Self::Over(slot)
         } else {
-            other.extend(list);
+            Self::Between(slot + usize::from(x > 0.5))
         }
     }
-    if !other.is_empty() {
-        out.push((Category::Other, other));
-    }
-
-    let scores: Vec<f64> = items.iter().map(score).collect();
-    for (_, list) in &mut out {
-        list.sort_by(|&a, &b| scores[b].total_cmp(&scores[a]).then_with(|| a.cmp(&b)));
-    }
-
-    let order_of = |cat: Category| Category::ALL.iter().position(|c| *c == cat).unwrap_or(usize::MAX);
-    let cat_score = |list: &[usize]| -> f64 {
-        let top = list.first().map_or(0.0, |&i| scores[i]);
-        let rest: f64 = list.iter().skip(1).map(|&i| scores[i]).sum();
-        top + 0.35 * rest
-    };
-    out.sort_by(|(ca, la), (cb, lb)| cat_score(lb).total_cmp(&cat_score(la)).then_with(|| order_of(*ca).cmp(&order_of(*cb))));
-    out
 }
 
-/// Collapse items sharing the same non-empty Start Menu subfolder (when >= 2 items share it)
-/// into a single `StartEntry::Folder`, preserving first-appearance (frecency) order.
-pub fn collapse_folders<T>(idxs: &[usize], apps: &[T], folder_of: impl Fn(&T) -> &str) -> Vec<StartEntry> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    let mut members: HashMap<String, Vec<usize>> = HashMap::new();
-    for &idx in idxs {
-        let f = folder_of(&apps[idx]).trim();
-        if !f.is_empty() {
-            let key = f.to_lowercase();
-            *counts.entry(key.clone()).or_default() += 1;
-            members.entry(key).or_default().push(idx);
+/// Indices in a target refer to the unmodified grid, even while the neighbours slide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Cancel,
+    Insert,
+    Wait(usize),
+    Group(usize),
+    Out,
+}
+
+pub struct Drag {
+    pub folder: Option<u32>,
+    pub tiles: Vec<Tile>,
+    pub from: usize,
+    pub gap: usize,
+    pub target: Target,
+}
+
+impl Drag {
+    pub fn new(pins: &StartPins, folder: Option<u32>, pin: &Tile) -> Option<Self> {
+        let tiles = pins.tiles(folder)?;
+        let from = tiles.iter().position(|t| t == pin)?;
+        Some(Self { folder, tiles, from, gap: from, target: Target::Cancel })
+    }
+
+    /// The held tile leaves a hole. All intervening tiles move one place towards its old position.
+    pub fn position(&self, i: usize) -> usize {
+        if i == self.from {
+            return self.gap;
+        }
+        let compact = i - usize::from(i > self.from);
+        compact + usize::from(compact >= self.gap)
+    }
+
+    /// The edges of each cell and the space between cells are insertion points.
+    /// Keep a potential group under the pointer until it is armed or the pointer leaves.
+    pub fn aim(&mut self, zone: Option<Zone>, outside_folder: bool) {
+        let slot = match zone {
+            None => {
+                self.target = if self.folder.is_some() && outside_folder { Target::Out } else { Target::Cancel };
+                self.gap = self.from;
+                return;
+            }
+            Some(Zone::Between(edge)) => edge - usize::from(edge > self.gap),
+            Some(Zone::Over(slot)) => {
+                if slot != self.gap && slot < self.tiles.len() && self.folder.is_none() && matches!(self.tiles[self.from], Tile::App(_)) {
+                    let compact = slot - usize::from(slot > self.gap);
+                    let i = compact + usize::from(compact >= self.from);
+                    self.target = if matches!(self.tiles[i], Tile::Folder(_)) || self.target == Target::Group(i) { Target::Group(i) } else { Target::Wait(i) };
+                    return;
+                }
+                slot
+            }
+        };
+        self.gap = slot.min(self.tiles.len() - 1);
+        self.target = Target::Insert;
+    }
+
+    pub fn preview(&self, i: usize) -> Option<&str> {
+        match &self.tiles[self.from] {
+            Tile::App(id) if self.target == Target::Group(i) => Some(id),
+            _ => None,
         }
     }
-    let mut emitted: HashMap<String, bool> = HashMap::new();
-    let mut out = Vec::with_capacity(idxs.len());
-    for &idx in idxs {
-        let f = folder_of(&apps[idx]).trim();
-        let key = f.to_lowercase();
-        if !f.is_empty() && counts.get(&key).copied().unwrap_or(0) >= 2 {
-            if !emitted.contains_key(&key) {
-                emitted.insert(key.clone(), true);
-                out.push(StartEntry::Folder { name: f.to_string(), items: members.remove(&key).unwrap_or_default() });
+
+    pub fn arm(&mut self) {
+        if let Target::Wait(i) = self.target {
+            self.target = Target::Group(i);
+        }
+    }
+
+    pub fn finish(self, pins: &mut StartPins, name: &str) -> bool {
+        // The app index may have refreshed while the button was down.
+        if pins.tiles(self.folder).as_ref() != Some(&self.tiles) {
+            return false;
+        }
+        match self.target {
+            Target::Cancel => false,
+            Target::Out => match (self.folder, &self.tiles[self.from]) {
+                (Some(id), Tile::App(app)) => pins.move_out(id, app),
+                _ => false,
+            },
+            // Whoever lets go at once means the same as one who waits for the preview.
+            Target::Group(i) | Target::Wait(i) => pins.group(&self.tiles[self.from], &self.tiles[i], name),
+            Target::Insert => pins.shift(self.folder, &self.tiles[self.from], self.gap as isize - self.from as isize),
+        }
+    }
+}
+
+impl Pin {
+    fn matches(&self, tile: &Tile) -> bool {
+        match (self, tile) {
+            (Pin::App(a), Tile::App(b)) => a == b,
+            (Pin::Folder(f), Tile::Folder(id)) => f.id == *id,
+            _ => false,
+        }
+    }
+}
+
+impl StartPins {
+    pub fn from_bar(ids: &[String]) -> Self {
+        Self(ids.iter().cloned().map(Pin::App).collect())
+    }
+
+    pub fn folder(&self, id: u32) -> Option<&Folder> {
+        self.folders().find(|f| f.id == id)
+    }
+
+    fn folder_mut(&mut self, id: u32) -> Option<&mut Folder> {
+        self.0.iter_mut().find_map(|p| match p {
+            Pin::Folder(f) if f.id == id => Some(f),
+            _ => None,
+        })
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.0.iter().any(|p| match p {
+            Pin::App(a) => a == id,
+            Pin::Folder(f) => f.apps.iter().any(|a| a == id),
+        })
+    }
+
+    pub fn set_pin(&mut self, id: &str, on: bool) {
+        if on {
+            if !self.contains(id) {
+                self.0.push(Pin::App(id.into()));
             }
         } else {
-            out.push(StartEntry::App(idx));
+            self.0.retain_mut(|p| match p {
+                Pin::App(a) => a != id,
+                Pin::Folder(f) => {
+                    f.apps.retain(|a| a != id);
+                    true
+                }
+            });
+            self.dissolve();
         }
     }
-    out
-}
 
-/// First heading bucket for an app name in Grid/List views: `'A'..='Z'` or `'#'`.
-pub fn letter_of(name: &str) -> char {
-    let Some(c) = name.trim().chars().next() else { return '#' };
-    let ch = fold(c).to_ascii_uppercase();
-    if ch.is_ascii_uppercase() {
-        ch
-    } else {
-        '#'
+    /// Move a tile by some places, up to the end of the grid.
+    pub fn shift(&mut self, folder: Option<u32>, tile: &Tile, by: isize) -> bool {
+        let Some((n, from)) = self.tiles(folder).and_then(|t| Some((t.len(), t.iter().position(|t| t == tile)?))) else { return false };
+        let to = from.saturating_add_signed(by).min(n - 1);
+        match folder.map(|id| self.folder_mut(id)) {
+            None => crate::layout::move_item(&mut self.0, from, to),
+            Some(Some(f)) => crate::layout::move_item(&mut f.apps, from, to),
+            Some(None) => return false,
+        }
+        from != to
     }
-}
+    /// The app next to this one in the grid, for a folder of the two.
+    pub fn neighbour(&self, id: &str) -> Option<&str> {
+        let at = self.0.iter().position(|p| p.matches(&Tile::App(id.into())))?;
+        [Some(at + 1), at.checked_sub(1)].into_iter().flatten().find_map(|i| match self.0.get(i)? {
+            Pin::App(a) => Some(a.as_str()),
+            Pin::Folder(_) => None,
+        })
+    }
+    pub fn folders(&self) -> impl Iterator<Item = &Folder> {
+        self.0.iter().filter_map(|p| match p {
+            Pin::Folder(f) => Some(f),
+            Pin::App(_) => None,
+        })
+    }
 
-/// Group items by alphabetical heading (`'#'`, `'A'..='Z'`), preserving item order within each bucket.
-pub fn group_by_letter<'a, T>(items: &'a [T], name: impl Fn(&'a T) -> &'a str) -> Vec<(char, Vec<usize>)> {
-    let mut out: Vec<(char, Vec<usize>)> = vec![];
-    for (idx, item) in items.iter().enumerate() {
-        let key = letter_of(name(item));
-        match out.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, list)) => list.push(idx),
-            None => out.push((key, vec![idx])),
+    /// A folder with a single app in it is only in the way, and one with none even more.
+    fn dissolve(&mut self) {
+        for p in &mut self.0 {
+            if let Pin::Folder(f) = p {
+                if f.apps.len() == 1 {
+                    *p = Pin::App(f.apps.remove(0));
+                }
+            }
+        }
+        self.0.retain(|p| !matches!(p, Pin::Folder(f) if f.apps.is_empty()));
+    }
+
+    pub fn tiles(&self, folder: Option<u32>) -> Option<Vec<Tile>> {
+        Some(if let Some(id) = folder {
+            self.folder(id)?.apps.iter().cloned().map(Tile::App).collect()
+        } else {
+            self.0
+                .iter()
+                .map(|p| match p {
+                    Pin::App(a) => Tile::App(a.clone()),
+                    Pin::Folder(f) => Tile::Folder(f.id),
+                })
+                .collect()
+        })
+    }
+
+    /// Use the same available name in the preview and on release.
+    pub fn folder_name(&self, base: &str) -> String {
+        let mut title = base.to_owned();
+        let mut suffix = 2;
+        while self.folders().any(|f| f.name == title) {
+            title = format!("{base} ({suffix})");
+            suffix += 1;
+        }
+        title
+    }
+
+    /// Keep the destination's place. The hovered shortcut is the first child.
+    pub fn group(&mut self, from: &Tile, to: &Tile, name: &str) -> bool {
+        let Tile::App(app) = from else { return false };
+        let index = |t| self.0.iter().position(|p| p.matches(t));
+        let (Some(i), Some(j)) = (index(from), index(to)) else { return false };
+        if i == j {
+            return false;
+        }
+        match &mut self.0[j] {
+            Pin::Folder(f) => f.apps.push(app.clone()),
+            Pin::App(other) => {
+                let apps = vec![other.clone(), app.clone()];
+                let id = (1..).find(|&id| self.folder(id).is_none()).unwrap();
+                self.0[j] = Pin::Folder(Folder { id, name: self.folder_name(name), apps });
+            }
+        }
+        self.0.remove(i);
+        true
+    }
+
+    pub fn rename(&mut self, id: u32, name: &str) {
+        if let Some(f) = self.folder_mut(id).filter(|_| !name.trim().is_empty()) {
+            f.name = name.trim().into();
         }
     }
-    out.sort_by_key(|(k, _)| if *k == '#' { (0u8, '#') } else { (1u8, *k) });
-    out
+
+    pub fn ungroup(&mut self, id: u32) {
+        let Some(i) = self.0.iter().position(|p| p.matches(&Tile::Folder(id))) else { return };
+        if let Pin::Folder(f) = self.0.remove(i) {
+            self.0.splice(i..i, f.apps.into_iter().map(Pin::App));
+        }
+    }
+
+    pub fn move_out(&mut self, folder: u32, app: &str) -> bool {
+        let Some(i) = self.0.iter().position(|p| p.matches(&Tile::Folder(folder))) else { return false };
+        let Pin::Folder(f) = &mut self.0[i] else { return false };
+        let Some(j) = f.apps.iter().position(|a| a == app) else { return false };
+        let id = f.apps.remove(j);
+        self.0.insert(i + 1, Pin::App(id));
+        self.dissolve();
+        true
+    }
+
+    pub fn mend(&mut self, mut resolve: impl FnMut(&str) -> String) {
+        for p in &mut self.0 {
+            match p {
+                Pin::App(a) => *a = resolve(a),
+                Pin::Folder(f) => {
+                    for a in &mut f.apps {
+                        *a = resolve(a);
+                    }
+                }
+            }
+        }
+        self.repair();
+    }
+
+    /// A shortcut and a program can turn out to refer to the same app.
+    pub fn repair(&mut self) {
+        let mut apps = HashSet::new();
+        let mut folders = HashSet::new();
+        self.0.retain_mut(|p| match p {
+            Pin::App(a) => apps.insert(a.clone()),
+            Pin::Folder(f) => {
+                if !folders.insert(f.id) {
+                    f.id = (1..).find(|id| folders.insert(*id)).unwrap();
+                }
+                f.apps.retain(|a| apps.insert(a.clone()));
+                true
+            }
+        });
+        self.dissolve();
+    }
+}
+
+/// A pin in the layout Windows writes: an app by its id, or the file of a shortcut.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Exported {
+    App(String),
+    Link(String),
+}
+
+/// The pins in what `Export-StartLayout` writes, in their order. It puts the apps of a folder in a row and does not tell
+/// that there was one. `None`: this is something else, such as the layout of Windows 10.
+pub fn exported(json: &str) -> Option<Vec<Exported>> {
+    let root: serde_json::Value = serde_json::from_str(json.trim_start_matches('\u{feff}')).ok()?;
+    let text = |pin: &serde_json::Value, key: &str| pin.get(key)?.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let pin = |p| text(p, "desktopAppLink").map(Exported::Link).or_else(|| text(p, "packagedAppId").or_else(|| text(p, "desktopAppId")).map(Exported::App));
+    Some(root.get("pinnedList")?.as_array()?.iter().filter_map(pin).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Config;
 
-    #[test]
-    fn classifies_all_eight_windows_11_categories() {
-        assert_eq!(classify("snip", "Snipping Tool", ""), Category::UtilitiesAndTools);
-        assert_eq!(classify("calc", "Calculator", ""), Category::UtilitiesAndTools);
-        assert_eq!(classify("settings", "Settings", ""), Category::UtilitiesAndTools);
-        assert_eq!(classify("rar", "WinRAR", ""), Category::UtilitiesAndTools);
-        assert_eq!(classify("edge", "Microsoft Edge", ""), Category::Productivity);
-        assert_eq!(classify("discord", "Discord", ""), Category::Productivity);
-        assert_eq!(classify("notion", "Notion", ""), Category::Productivity);
-        assert_eq!(classify("code", "Visual Studio Code", ""), Category::DeveloperTools);
-        assert_eq!(classify("wt", "Terminal", ""), Category::DeveloperTools);
-        assert_eq!(classify("steam://rungameid/570", "Dota 2", ""), Category::Games);
-        assert_eq!(classify("roblox", "Roblox", ""), Category::Games);
-        assert_eq!(classify("spotify", "Spotify", ""), Category::Entertainment);
-        assert_eq!(classify("vlc", "VLC Media Player", ""), Category::Entertainment);
-        assert_eq!(classify("paint", "Paint", ""), Category::Creativity);
-        assert_eq!(classify("ps", "Photoshop", ""), Category::Creativity);
-        assert_eq!(classify("osk", "On-Screen Keyboard", ""), Category::Accessibility);
-        assert_eq!(classify("mag", "Magnifier", ""), Category::Accessibility);
-        assert_eq!(classify("mystery", "FooBarX", ""), Category::Other);
+    fn app(s: &str) -> Tile {
+        Tile::App(s.into())
+    }
+
+    fn pins() -> StartPins {
+        StartPins::from_bar(&["a".into(), "b".into(), "c".into()])
     }
 
     #[test]
-    fn folds_categories_with_fewer_than_three_apps_into_other() {
-        let apps = vec![("vscode", "VS Code", ""), ("wt", "Windows Terminal", ""), ("docker", "Docker Desktop", ""), ("spotify", "Spotify", ""), ("vlc", "VLC", "")];
-        let groups = group_by_category(&apps, |a| *a);
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0], (Category::DeveloperTools, vec![0, 1, 2]));
-        assert_eq!(groups[1], (Category::Other, vec![3, 4]));
+    fn moving_between_rows_does_not_arm_a_folder() {
+        let mut p = pins();
+        let mut d = Drag::new(&p, None, &app("a")).unwrap();
+        d.aim(Some(Zone::at(1, 0.5, 0.5)), false);
+        assert_eq!(d.target, Target::Wait(1));
+        d.aim(Some(Zone::at(1, 0.5, 0.98)), false);
+        d.arm();
+        assert_eq!(d.target, Target::Insert);
+        d.aim(Some(Zone::at(5, 0.5, 0.5)), false);
+        assert_eq!(d.gap, 2);
+        assert!(d.finish(&mut p, "Folder"));
+        assert_eq!(p.tiles(None).unwrap(), ["b", "c", "a"].map(app));
     }
 
     #[test]
-    fn ranks_categories_including_other_and_apps_by_frecency() {
-        let apps = vec![
-            ("calc", "Calculator", "", "", 0.0),
-            ("settings", "Settings", "", "", 0.0),
-            ("snip", "Snipping Tool", "", "", 0.0),
-            ("vscode", "VS Code", "", "", 1.0),
-            ("wt", "Terminal", "", "", 4.0),
-            ("docker", "Docker", "", "", 0.0),
-            ("foo", "CustomApp", "", "", 10.0),
-        ];
-        let groups = group_by_category_ranked(&apps, |a| (a.0, a.1, a.2, a.3), |a| a.4);
-        assert_eq!(groups[0].0, Category::Other, "highest frecency pushes Other to top");
-        assert_eq!(groups[1].0, Category::DeveloperTools);
-        assert_eq!(groups[1].1, vec![4, 3, 5], "highest frecency app leads inside its category");
-        assert_eq!(groups[2].0, Category::UtilitiesAndTools);
+    fn moves_the_gap_in_both_directions_then_inserts() {
+        let mut p = pins();
+        let mut d = Drag::new(&p, None, &app("a")).unwrap();
+        d.aim(Some(Zone::at(1, 0.95, 0.5)), false);
+        assert_eq!([0, 1, 2].map(|i| d.position(i)), [1, 0, 2]);
+        d.aim(Some(Zone::at(2, 0.05, 0.5)), false);
+        assert_eq!(d.gap, 1);
+        d.aim(Some(Zone::at(2, 0.95, 0.5)), false);
+        assert!(d.finish(&mut p, "Folder"));
+        assert_eq!(p.tiles(None).unwrap(), ["b", "c", "a"].map(app));
+        let mut d = Drag::new(&p, None, &app("a")).unwrap();
+        d.aim(Some(Zone::at(0, 0.0, 0.5)), false);
+        assert!(d.finish(&mut p, "Folder"));
+        assert_eq!(p, pins());
     }
 
     #[test]
-    fn collapses_winrar_and_nodejs_subfolders_into_folder_entries() {
-        let apps = vec![
-            ("rar1", "WinRAR", "", "WinRAR"),
-            ("rar2", "WinRAR help", "", "WinRAR"),
-            ("rar3", "Console RAR manual", "", "WinRAR"),
-            ("solo", "Calculator", "", ""),
-            ("node1", "Node.js", "", "Node.js"),
-            ("node2", "Node.js command prompt", "", "Node.js"),
-            ("single_dir", "OneTool", "", "SingleFolder"),
-        ];
-        let all: Vec<usize> = (0..apps.len()).collect();
-        let entries = collapse_folders(&all, &apps, |a| a.3);
-        assert_eq!(
-            entries,
-            vec![StartEntry::Folder { name: "WinRAR".into(), items: vec![0, 1, 2] }, StartEntry::App(3), StartEntry::Folder { name: "Node.js".into(), items: vec![4, 5] }, StartEntry::App(6),]
+    fn only_a_sustained_hover_groups_and_a_changed_grid_cancels() {
+        let mut p = pins();
+        let mut d = Drag::new(&p, None, &app("c")).unwrap();
+        d.aim(Some(Zone::at(0, 0.5, 0.5)), false);
+        assert_eq!(d.target, Target::Wait(0));
+        d.arm();
+        d.aim(Some(Zone::at(0, 0.52, 0.5)), false);
+        assert_eq!(d.target, Target::Group(0));
+        d.aim(Some(Zone::at(1, 0.5, 0.5)), false);
+        assert_eq!(d.target, Target::Wait(1));
+        d.aim(None, false);
+        d.arm();
+        assert!(!d.finish(&mut p, "Folder"));
+        assert_eq!(p, pins());
+        let mut d = Drag::new(&p, None, &app("c")).unwrap();
+        d.aim(Some(Zone::at(0, 0.5, 0.5)), false);
+        d.arm();
+        p.set_pin("a", false);
+        assert!(!d.finish(&mut p, "Folder"));
+        assert!(p.folder(1).is_none());
+    }
+
+    #[test]
+    fn hover_on_a_shifted_app_uses_the_visible_target() {
+        let mut p = pins();
+        let mut d = Drag::new(&p, None, &app("a")).unwrap();
+        d.aim(Some(Zone::at(2, 0.98, 0.5)), false);
+        d.aim(Some(Zone::at(0, 0.5, 0.5)), false);
+        d.arm();
+        assert!(d.finish(&mut p, "Tools"));
+        assert_eq!(p.folder(1).unwrap().apps, ["b", "a"]);
+        let mut d = Drag::new(&p, None, &app("c")).unwrap();
+        d.aim(Some(Zone::at(0, 0.5, 0.5)), false);
+        assert_eq!(d.target, Target::Group(0));
+        assert!(d.finish(&mut p, "Tools"));
+        let mut d = Drag::new(&p, Some(1), &app("c")).unwrap();
+        d.aim(Some(Zone::at(0, 0.5, 0.5)), false);
+        d.arm();
+        assert!(d.finish(&mut p, "Tools"));
+        assert_eq!(p.folder(1).unwrap().apps, ["c", "b", "a"]);
+        let mut d = Drag::new(&p, Some(1), &app("b")).unwrap();
+        d.aim(None, true);
+        assert!(d.finish(&mut p, "Tools"));
+        p.ungroup(1);
+        assert_eq!(p.tiles(None).unwrap(), ["c", "a", "b"].map(app));
+    }
+
+    #[test]
+    fn reads_the_layout_windows_writes() {
+        let json = r#"{"pinnedList":[{"desktopAppLink":"%APPDATA%\\Editor.lnk"},{"packagedAppId":"One!App"},{"secondaryTile":{}},{"desktopAppId":" MSEdge "},{"desktopAppId":""},null]}"#;
+        let pins = [Exported::Link(r"%APPDATA%\Editor.lnk".into()), Exported::App("One!App".into()), Exported::App("MSEdge".into())];
+        assert_eq!(exported(&format!("\u{feff}{json}")), Some(pins.into()));
+        assert!(["", "{}", "<LayoutModificationTemplate/>", r#"{"pinnedList":1}"#].iter().all(|s| exported(s).is_none()));
+    }
+    #[test]
+    fn letting_go_over_an_app_makes_a_folder_at_once() {
+        let mut p = pins();
+        let mut d = Drag::new(&p, None, &app("c")).unwrap();
+        d.aim(Some(Zone::Over(0)), false);
+        assert!(d.finish(&mut p, "Tools"));
+        assert_eq!((p.tiles(None).unwrap(), &p.folder(1).unwrap().apps[..]), (vec![Tile::Folder(1), app("b")], &["a".to_string(), "c".into()][..]));
+    }
+
+    #[test]
+    fn a_folder_with_one_app_left_is_that_app() {
+        let folder = || {
+            let mut p = pins();
+            assert!(p.group(&app("b"), &app("a"), "Work"));
+            p
+        };
+        let mut p = folder();
+        assert!(p.move_out(1, "a"));
+        assert_eq!(p.tiles(None).unwrap(), ["b", "a", "c"].map(app));
+        let mut p = folder();
+        p.set_pin("a", false);
+        assert_eq!(p.tiles(None).unwrap(), ["b", "c"].map(app));
+        // Both turn out to be one app, or the file was changed by hand.
+        let mut p = folder();
+        p.mend(|_| "x".into());
+        assert_eq!(p.tiles(None).unwrap(), [app("x")]);
+        let c = Config::parse("[bar]\nstart_pins = ['a', { id = 1, name = 'Work', apps = [] }, { id = 2, name = 'Play', apps = ['b'] }]");
+        assert_eq!(c.bar.start_pins.unwrap().tiles(None).unwrap(), ["a", "b"].map(app));
+    }
+
+    #[test]
+    fn the_keyboard_can_do_it_too() {
+        let mut p = pins();
+        assert_eq!([p.neighbour("a"), p.neighbour("c"), p.neighbour("d")], [Some("b"), Some("b"), None]);
+        assert!(p.shift(None, &app("a"), 1) && p.shift(None, &app("a"), 6) && !p.shift(None, &app("a"), 1));
+        assert_eq!(p.tiles(None).unwrap(), ["b", "c", "a"].map(app));
+        assert!(p.shift(None, &app("a"), -6) && !p.shift(None, &app("d"), -1) && !p.shift(Some(3), &app("a"), 1));
+        assert_eq!(p, pins());
+        p.group(&app("b"), &app("a"), "Work");
+        assert!(p.shift(Some(1), &app("b"), -1));
+        assert_eq!((&p.folder(1).unwrap().apps[..], p.neighbour("c")), (&["b".to_string(), "a".into()][..], None));
+    }
+
+    #[test]
+    fn unique_names_and_no_nested_folders() {
+        let mut p = pins();
+        p.set_pin("d", true);
+        assert!(p.group(&app("a"), &app("c"), "Folder"));
+        assert!(p.group(&app("d"), &app("b"), "Folder"));
+        assert_eq!(p.folder(2).unwrap().name, "Folder (2)");
+        assert!(!p.group(&Tile::Folder(2), &Tile::Folder(1), "Folder"));
+        let mut d = Drag::new(&p, None, &Tile::Folder(2)).unwrap();
+        d.aim(Some(Zone::at(1, 0.5, 0.5)), false);
+        d.arm();
+        assert!(d.finish(&mut p, "Folder"));
+        assert_eq!(p.tiles(None).unwrap(), [Tile::Folder(1), Tile::Folder(2)]);
+    }
+
+    #[test]
+    fn pins_are_unique_across_folders_and_can_be_removed_from_search() {
+        let mut p = pins();
+        p.group(&app("a"), &app("b"), "Work");
+        p.set_pin("a", true);
+        p.mend(|s| if s == "c" { "a".into() } else { s.into() });
+        assert_eq!(p.0.len(), 1);
+        p.set_pin("a", false);
+        assert!(!p.contains("a") && p.contains("b"));
+        p.set_pin("b", false);
+        assert!(p.0.is_empty());
+    }
+
+    #[test]
+    fn old_lists_and_folders_round_trip_in_toml() {
+        let mut cfg = Config::parse(
+            r#"[bar]
+start_pins = ["a", "b", "c"]"#,
         );
-        // All WinRAR shortcuts stay in UtilitiesAndTools because of folder classification.
-        assert_eq!(classify_with_folder("rar2", "WinRAR help", "", "WinRAR"), Category::UtilitiesAndTools);
-        assert_eq!(classify_with_folder("rar3", "Console RAR manual", "", "WinRAR"), Category::UtilitiesAndTools);
-    }
-
-    #[test]
-    fn groups_by_letter_with_hash_first() {
-        let apps = ["7-Zip", "Antigravity", "Alpha", "Đồng hồ App", "VS Code"];
-        let groups = group_by_letter(&apps, |a| *a);
-        assert_eq!(groups, vec![('#', vec![0]), ('A', vec![1, 2]), ('D', vec![3]), ('V', vec![4])]);
+        assert_eq!(cfg.bar.start_pins, Some(pins()));
+        let p = cfg.bar.start_pins.as_mut().unwrap();
+        p.group(&app("a"), &app("b"), "Work");
+        p.rename(1, "  Работа  ");
+        p.rename(1, " ");
+        assert_eq!(p.folder(1).unwrap().name, "Работа");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
+        let p = cfg.bar.start_pins.as_mut().unwrap();
+        p.group(&app("c"), &Tile::Folder(1), "Work");
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
+        cfg.bar.start_pins.as_mut().unwrap().ungroup(1);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&cfg).unwrap()), cfg);
     }
 }
