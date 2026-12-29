@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod downloads;
 pub mod home;
 pub mod menu;
 pub mod quick;
@@ -53,6 +54,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
+        What::Downloads => tr("Downloads").into(),
         What::Note(_) => tr("Notification").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
@@ -90,6 +92,7 @@ pub fn topics(w: &What) -> u32 {
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
+        What::Downloads => PILL | ICONS | VIEW,
         What::Note(_) => NOTES | ICONS | EDIT | VIEW,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
@@ -148,10 +151,15 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        What::Downloads => ("downloads".into(), String::new()),
         What::Note(id) => (format!("note{id}"), String::new()),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        // Changing Start view (Category / Grid / List) cross-fades only the body under the search bar.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}:{:?}", st.cfg.search.start_style, st.cfg.search.apps_view)),
+        // Changing Start view (Category / Grid / List) or search filter tab cross-fades only the body under the search bar.
+        What::Start => {
+            let empty = st.draft(Field::Search).is_empty();
+            let content = if empty { format!("{:?}:{:?}", st.cfg.search.start_style, st.cfg.search.apps_view) } else { format!("{:?}", st.search_tab) };
+            (format!("start{empty}"), content)
+        }
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
@@ -167,6 +175,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
+        What::Downloads => downloads::size(st, ctx),
         What::Note(id) => home::note_panel_size(st, sh, ctx, *id),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
@@ -209,6 +218,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
+        What::Downloads => downloads::draw(ui),
         What::Note(id) => home::note_panel_draw(ui, *id),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
@@ -235,6 +245,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
+        What::Downloads => downloads::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),

@@ -280,6 +280,22 @@ impl App {
                 self.st.note_selections.clear();
                 self.dirty |= topic::NOTES | topic::VIEW;
             }
+            Act::DownloadDismiss(id) => {
+                self.st.download_pill_dismissed.insert(id.clone());
+                self.st.downloads.retain(|d| d.id != id);
+                let _ = self.to.downloads.send(smooth_platform::downloads::Cmd::Dismiss(id));
+                if !self.st.downloads.iter().any(|d| d.is_completed() && !self.st.download_pill_dismissed.contains(&d.id)) {
+                    self.st.download_pill_until = None;
+                }
+                self.dirty |= topic::PILL | topic::VIEW;
+            }
+            Act::DownloadsClear => {
+                self.st.downloads.retain(|d| d.is_active());
+                self.st.download_pill_dismissed.clear();
+                self.st.download_pill_until = None;
+                let _ = self.to.downloads.send(smooth_platform::downloads::Cmd::ClearCompleted);
+                self.dirty |= topic::PILL | topic::VIEW;
+            }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
                     if self.copy(&c.digits) {
@@ -291,11 +307,59 @@ impl App {
 
             Act::Day(d) => {
                 self.st.day = d;
+                self.st.cal_cursor = d;
+                self.st.cal_view = CalendarView::Days;
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
                 self.st.month ^= true;
+                self.st.cal_view = CalendarView::Days;
+                self.st.cal_cursor = self.st.day;
                 self.dirty |= topic::VIEW;
+            }
+            Act::CalendarView(v) => {
+                if self.st.cal_view == CalendarView::Days && v != CalendarView::Days {
+                    self.st.cal_cursor = self.st.day;
+                }
+                self.st.cal_view = v;
+                self.dirty |= topic::VIEW;
+            }
+            Act::CalendarStep(n) => {
+                match self.st.cal_view {
+                    CalendarView::Days => {
+                        let d = if self.st.month { self.st.day.add_months(n) } else { self.st.day.add(n as i64 * 7) };
+                        self.st.day = d;
+                        self.st.cal_cursor = d;
+                    }
+                    CalendarView::Months => {
+                        self.st.cal_cursor.y = (self.st.cal_cursor.y + n).clamp(1900, 2100);
+                    }
+                    CalendarView::Years => {
+                        self.st.cal_cursor.y = (self.st.cal_cursor.y + n * 12).clamp(1900, 2100);
+                    }
+                }
+                self.dirty |= topic::VIEW;
+            }
+            Act::CalendarPickYear(y) => {
+                self.st.cal_cursor.y = y.clamp(1900, 2100);
+                self.st.cal_view = CalendarView::Months;
+                self.dirty |= topic::VIEW;
+            }
+            Act::CalendarPickMonth(m) => {
+                let y = self.st.cal_cursor.y.clamp(1900, 2100);
+                let m = m.clamp(1, 12);
+                let max_d = smooth_core::date::Date::new(y, m, 1).month_len();
+                let picked = smooth_core::date::Date::new(y, m, self.st.day.d.min(max_d));
+                self.st.day = picked;
+                self.st.cal_cursor = picked;
+                self.st.month = true;
+                self.st.cal_view = CalendarView::Days;
+                self.dirty |= topic::VIEW;
+            }
+            Act::SearchTab(t) => {
+                self.st.search_tab = t;
+                self.st.selected = 0;
+                self.dirty |= topic::SEARCH | topic::VIEW;
             }
             Act::EventDelete(i) => {
                 if i < self.st.own.len() {
@@ -753,7 +817,7 @@ impl App {
                     self.invoke_note_action(note_id, action_idx);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::AntigravityPath => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::AntigravityPath | Field::DownloadsDir => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -771,6 +835,10 @@ impl App {
             Field::AntigravityPath => {
                 let p = t.trim_matches('"').to_string();
                 self.set(|c| c.ai.antigravity_path = p);
+            }
+            Field::DownloadsDir => {
+                let p = t.trim_matches('"').to_string();
+                self.set(|c| c.alerts.downloads_dir = p);
             }
             _ => {}
         }

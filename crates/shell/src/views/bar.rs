@@ -130,6 +130,16 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
+            Pill::Download => {
+                let (active, done) = st.pill_downloads();
+                if let Some(d) = active.first() {
+                    (format!("{}: {}", tr("Downloads"), d.name), Act::Toggle(What::Downloads))
+                } else if done.len() == 1 {
+                    (format!("{}: {}", tr("Download complete"), done[0].name), Act::Url(done[0].path.clone()))
+                } else {
+                    (tr("Downloads").into(), Act::Toggle(What::Downloads))
+                }
+            }
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
@@ -815,6 +825,58 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(10.0);
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
+        }
+        Pill::Download => {
+            let (active, done) = st.pill_downloads();
+            if let Some(d) = active.first() {
+                f.gap(10.0);
+                f.add(28.0, |ui, r| {
+                    let prog = d.progress().unwrap_or(0.35);
+                    ui.p.ring(r.cx(), r.cy(), 12.0, 2.8, prog, c.accent, c.track);
+                    ui.p.icon(g::DOWNLOAD, r, 11.0, c.accent);
+                });
+                f.gap(10.0);
+                let title = if active.len() > 1 { format!("{} (+{})", d.name, active.len() - 1) } else { d.name.clone() };
+                let mut sub = Vec::with_capacity(2);
+                if let Some(p) = d.progress() {
+                    sub.push(percent(p));
+                } else {
+                    sub.push(bytes(d.received));
+                }
+                if d.speed > 1.0 {
+                    sub.push(speed(d.speed));
+                }
+                let sub_s = sub.join(" · ");
+                let w = f.sh.measure(&title, 13.0, 600, None).0.max(f.sh.measure(&sub_s, 11.5, 400, None).0).clamp(80.0, 200.0).ceil() + 2.0;
+                f.add(w, |ui, r| {
+                    ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                    ui.text(&sub_s, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
+                });
+                f.gap(16.0);
+            } else if let Some(d) = done.first() {
+                f.gap(10.0);
+                f.add(28.0, |ui, r| {
+                    ui.p.circle(r.cx(), r.cy(), 12.0, c.good.alpha(0.18));
+                    ui.p.icon(g::CHECK, r, 13.0, c.good);
+                });
+                f.gap(10.0);
+                let title = if done.len() > 1 { format!("{} (+{})", d.name, done.len() - 1) } else { d.name.clone() };
+                let sub_s = format!("{} · {}", tr("Download complete"), bytes(d.received));
+                let w = f.sh.measure(&title, 13.0, 600, None).0.max(f.sh.measure(&sub_s, 11.5, 400, None).0).clamp(80.0, 210.0).ceil() + 2.0;
+                f.add(w, |ui, r| {
+                    ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
+                    ui.text(&sub_s, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.good);
+                });
+                f.gap(8.0);
+                f.add(28.0, |ui, r| {
+                    ui.icon_button(r.center(26.0, 26.0), g::FOLDER, tr("Show in folder"), Act::Reveal(d.path.clone()));
+                });
+                f.gap(2.0);
+                f.add(28.0, |ui, r| {
+                    ui.icon_button(r.center(26.0, 26.0), g::CLOSE, tr("Dismiss"), Act::DownloadDismiss(d.id.clone()));
+                });
+                f.gap(10.0);
+            }
         }
         Pill::Volume => {
             let v = if st.sound.muted { 0.0 } else { st.sound.volume };

@@ -29,6 +29,8 @@ pub enum What {
     Code,
     /// What was copied, to choose from.
     Clips,
+    /// Active browser downloads and recently completed files.
+    Downloads,
     /// Interactive quick reply / action card opened from a notification on the pill.
     Note(u32),
     /// The screenshot that was just taken.
@@ -106,6 +108,14 @@ impl Page {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalendarView {
+    #[default]
+    Days,
+    Months,
+    Years,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Notes,
@@ -132,6 +142,8 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// Optional extra folder watched for browser downloads.
+    DownloadsDir,
     /// Inline text inputs inside a notification card or `What::Note` panel (0..5).
     NoteInput(u8),
 }
@@ -220,9 +232,16 @@ pub enum Act {
     NoteAction(u32, usize),
     NotePick(u32, String, String),
     NotesClear,
+    DownloadDismiss(String),
+    DownloadsClear,
     CopyCode,
     Day(Date),
     Month,
+    CalendarView(CalendarView),
+    CalendarStep(i32),
+    CalendarPickMonth(u8),
+    CalendarPickYear(i32),
+    SearchTab(smooth_core::search::SearchTab),
     EventDelete(usize),
     Field(Field),
     Submit(Field),
@@ -276,6 +295,10 @@ pub struct Hit {
     pub icon: IconRef,
     pub act: Act,
     pub kind: &'static str,
+    pub group: smooth_core::search::SearchGroup,
+    pub path: String,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
     pub score: i32,
@@ -377,6 +400,7 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
+    Download,
     Timer,
     Media,
     /// When it starts, and its title.
@@ -443,6 +467,9 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    pub downloads: Vec<smooth_core::downloads::DownloadItem>,
+    pub download_pill_until: Option<Instant>,
+    pub download_pill_dismissed: HashSet<String>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -467,6 +494,8 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    pub cal_view: CalendarView,
+    pub cal_cursor: Date,
     pub start_category: Option<smooth_core::start::Category>,
     pub start_folder: Option<String>,
     /// Page-local rect of the card that opened the floating Start category/folder modal.
@@ -474,6 +503,7 @@ pub struct State {
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
+    pub search_tab: smooth_core::search::SearchTab,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
@@ -539,6 +569,9 @@ impl State {
             note_selections: Default::default(),
             code: None,
             shot: None,
+            downloads: vec![],
+            download_pill_until: None,
+            download_pill_dismissed: Default::default(),
             volume_until: None,
             tray: vec![],
             weather: None,
@@ -560,12 +593,15 @@ impl State {
             tab: Tab::default(),
             day: Date::of(now),
             month: false,
+            cal_view: CalendarView::Days,
+            cal_cursor: Date::of(now),
             start_category: None,
             start_folder: None,
             start_origin: None,
             drafts: Default::default(),
             field: None,
             results: vec![],
+            search_tab: smooth_core::search::SearchTab::All,
             clips: vec![],
             sort: Sort::All,
             selected: 0,
@@ -685,12 +721,25 @@ impl State {
         let smooth_core::toast::InputKind::Selection { default_id, options } = &inp.kind else { return None };
         default_id.as_deref().filter(|d| options.iter().any(|o| o.id == *d)).or_else(|| options.first().map(|o| o.id.as_str()))
     }
+    /// Active downloads and completed downloads currently eligible to appear on the pill.
+    pub fn pill_downloads(&self) -> (Vec<&smooth_core::downloads::DownloadItem>, Vec<&smooth_core::downloads::DownloadItem>) {
+        if !self.cfg.alerts.downloads {
+            return (vec![], vec![]);
+        }
+        let now = Instant::now();
+        let active: Vec<_> = self.downloads.iter().filter(|d| d.is_active()).collect();
+        let done =
+            if self.download_pill_until.is_some_and(|t| t > now) { self.downloads.iter().filter(|d| d.is_completed() && !self.download_pill_dismissed.contains(&d.id)).collect() } else { vec![] };
+        (active, done)
+    }
     pub fn pill(&self) -> Pill {
         use smooth_core::config::PillMode;
         let now = Instant::now();
         let toast_persistent = self.toast.as_ref().is_some_and(Toast::is_persistent);
         let toast_until = self.toast.as_ref().and_then(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
+        let (dl_active, dl_done) = self.pill_downloads();
+        let has_dl = !dl_active.is_empty() || !dl_done.is_empty();
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
         } else if toast_persistent {
@@ -702,6 +751,8 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if has_dl {
+            Pill::Download
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.cfg.bar.pill_mode != PillMode::Dynamic {

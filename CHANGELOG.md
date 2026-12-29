@@ -12,13 +12,15 @@ those who use WinDrift: what they will notice, in plain words.
 - Important notifications (`incomingCall`, `alarm`, `reminder`) stay pinned on the pill until you act on them or dismiss them, without being overwritten by regular alerts or treated as login codes, while still respecting Do Not Disturb, Focus timer, and full-screen games.
 - Swipe a notification toast on the pill toward the dock edge (down for Bottom, up for Top) with the mouse to dismiss it quickly, even when dock layout is locked.
 - Optional **Only show WinDrift notifications** setting (`alerts.only_windrift`) to suppress native Windows banners and sounds while WinDrift is running and restore them cleanly on exit.
+- Automatic browser download progress in the pill and a new **Downloads** floating panel: detects active and completed downloads from Chromium browsers, Firefox, Opera, Cốc Cốc, and others without browser extensions, reads total size/`%` when available (with speed fallback), pops out on completion with direct open/reveal actions, and adds toggle + optional extra folder under **Settings → Notifications**.
+- Windows 11-style Start Search: filter tabs (**All / Apps / Documents / Settings / Web**, cycle with `Tab`), scrollable grouped results (**Best match**, **Apps**, **Documents**, **Folders**, **Settings**, **Commands**, **Open windows**, **Web**), richer right-hand details pane (type, path, size, modified date, quick actions), 50+ Windows Settings / Control Panel / system tools with English and accentless Vietnamese keywords, frecency ranking for apps, and cached quick search for `Desktop`/`Downloads`/`Documents`.
+- Improved Calendar picker in **Home → Calendar**: separate **Week / Month** toggle button, clickable title switching between **Days → 12 Months → 12 Years**, and **Today** reset.
 
 ### Better
 
 - Apps launched from WinDrift now detach cleanly through Explorer so they do not stay nested under WinDrift's process tree.
 - Tray icons persist across WinDrift restarts and elevated apps register and receive clicks reliably.
 - Start menu pinned expansion (`Show all / Show less`) persists in `config.toml` and stays synced with Settings.
-- Added conditional SignPath Foundation release signing workflow support.
 
 ### Fixed
 
@@ -26,6 +28,7 @@ those who use WinDrift: what they will notice, in plain words.
 - Fixed startup `TaskbarCreated` deadlock with GUI apps such as `ctdozlite.exe`.
 - Restored the Start button 90-degree rotation animation when opening and closing Start, and removed a duplicate pinned apps toggle in Settings.
 - Kept WinDrift above regular pinned-on-top windows (such as TaskBarHero) while preserving auto-hide and full-screen step-aside.
+- Removed SignPath code signing workflow and policy references, and updated the release workflow to update existing tag releases cleanly on re-release.
 
 ## 0.6.0
 

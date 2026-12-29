@@ -162,6 +162,7 @@ pub struct Services {
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
+    pub downloads: Sender<os::downloads::Cmd>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
@@ -306,6 +307,7 @@ impl App {
             media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
             net: net::start(link.post(Msg::Net)),
             notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
+            downloads: os::downloads::start(link.post(Msg::Downloads), st.cfg.alerts.downloads, st.cfg.alerts.downloads_dir.clone()),
             light: power::brightness(link.post(Msg::Screens)),
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
@@ -560,7 +562,7 @@ impl App {
         }
         // When does what the pill shows run out?
         let now = Instant::now();
-        let ends = [self.st.volume_until, self.st.toast.as_ref().and_then(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until)];
+        let ends = [self.st.volume_until, self.st.toast.as_ref().and_then(|t| t.until), self.st.code.as_ref().map(|c| c.until), self.st.shot.map(|s| s.until), self.st.download_pill_until];
         if let Some(t) = ends.into_iter().flatten().filter(|t| *t > now).min() {
             self.cancel(Tick::Pill);
             self.at(Tick::Pill, t);
@@ -625,6 +627,9 @@ impl App {
                     if self.soft && self.panel() == Some(&What::Code) {
                         self.close(false);
                     }
+                }
+                if self.st.download_pill_until.is_some_and(|t| t <= now) {
+                    self.st.download_pill_until = None;
                 }
                 self.shot_expires();
                 self.dirty |= topic::PILL | topic::NOTES;
@@ -1185,11 +1190,31 @@ impl App {
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
+                    let now = st.now;
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
+                    st.results.extend(v.iter().map(|f| crate::search::file_hit(&q, f, now)));
                     crate::search::sort(&mut st.results);
+                    let vis_len = crate::search::visible_indices(&st.results, st.search_tab).len();
+                    st.selected = st.selected.min(vis_len.saturating_sub(1));
                     self.dirty |= topic::SEARCH;
                 }
+            }
+            Msg::Downloads(items) => {
+                let prev_active: std::collections::HashSet<String> = st.downloads.iter().filter(|d| d.is_active()).map(|d| d.id.clone()).collect();
+                let prev_done: std::collections::HashSet<String> = st.downloads.iter().filter(|d| d.is_completed()).map(|d| d.id.clone()).collect();
+                let now_secs = util::local_now();
+                let newly_completed =
+                    items.iter().any(|d| d.is_completed() && (prev_active.contains(&d.id) || (!prev_done.contains(&d.id) && d.completed_at.is_some_and(|c| now_secs.saturating_sub(c) <= 10))));
+                if newly_completed && st.cfg.alerts.downloads {
+                    let secs = st.cfg.alerts.seconds.max(8) as u64;
+                    st.download_pill_until = Some(Instant::now() + Duration::from_secs(secs));
+                    for d in items.iter().filter(|d| d.is_completed() && !prev_done.contains(&d.id)) {
+                        st.download_pill_dismissed.remove(&d.id);
+                    }
+                }
+                st.download_pill_dismissed.retain(|id| items.iter().any(|d| d.id == *id));
+                st.downloads = items;
+                self.dirty |= topic::PILL | topic::VIEW;
             }
             Msg::Weather(w) => match w {
                 Some(w) => {
@@ -1492,7 +1517,8 @@ impl App {
             return;
         }
         self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
-        self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        let vis_len = crate::search::visible_indices(&self.st.results, self.st.search_tab).len();
+        self.st.selected = self.st.selected.min(vis_len.saturating_sub(1));
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.
@@ -1661,7 +1687,8 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.active(now)) || code)
+        let dl = st.cfg.alerts.downloads && st.download_pill_until.is_some_and(|t| t > now) && st.downloads.iter().any(|d| d.is_completed() && !st.download_pill_dismissed.contains(&d.id));
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || dl || st.toast.as_ref().is_some_and(|t| t.active(now)) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -1830,6 +1857,7 @@ impl App {
                 self.st.start_folder = None;
                 self.st.start_origin = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
+                self.st.search_tab = smooth_core::search::SearchTab::All;
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
@@ -1847,6 +1875,8 @@ impl App {
             }
             What::Home => {
                 self.st.day = self.st.today();
+                self.st.cal_cursor = self.st.day;
+                self.st.cal_view = CalendarView::Days;
                 self.st.now = util::local_now();
             }
             What::Quick(q) => {
@@ -1876,7 +1906,13 @@ impl App {
             }
             What::Settings(_) => {
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Font, &c.look.font), (Field::Github, &c.feeds.github), (Field::AntigravityPath, &c.ai.antigravity_path)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Font, &c.look.font),
+                    (Field::Github, &c.feeds.github),
+                    (Field::AntigravityPath, &c.ai.antigravity_path),
+                    (Field::DownloadsDir, &c.alerts.downloads_dir),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -2409,6 +2445,12 @@ impl App {
         }
         if was.alerts.only_windrift != now.alerts.only_windrift {
             self.sync_windows_banners();
+        }
+        if was.alerts.downloads != now.alerts.downloads || was.alerts.downloads_dir != now.alerts.downloads_dir {
+            let _ = self.to.downloads.send(os::downloads::Cmd::Configure { enabled: now.alerts.downloads, custom_dir: now.alerts.downloads_dir.clone() });
+            if !now.alerts.downloads {
+                self.st.download_pill_until = None;
+            }
         }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);

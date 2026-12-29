@@ -1,49 +1,89 @@
-//! What typing in Start finds.
+//! What typing in Start finds, with Windows 11-style grouping, filter tabs, and metadata.
 use crate::state::*;
 use crate::ui::g;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
+use smooth_core::search::{SearchGroup, SearchTab};
 use smooth_core::{calc, quickadd, search};
 
-/// Pages of Windows settings people look for, with words they might type.
-const PAGES: &[(&str, &str, char)] = &[
-    ("Display", "ms-settings:display", g::SCREEN),
-    ("Sound", "ms-settings:sound", g::SPEAKER),
-    ("Bluetooth and devices", "ms-settings:bluetooth", g::BLUETOOTH),
-    ("Wi-Fi", "ms-settings:network-wifi", g::WIFI[4]),
-    ("Network and internet", "ms-settings:network", g::NETWORK),
-    ("Wallpaper", "ms-settings:personalization-background", g::PICTURE),
-    ("Colours", "ms-settings:personalization-colors", g::BRUSH),
-    ("Installed apps", "ms-settings:appsfeatures", g::APPS),
-    ("Default apps", "ms-settings:defaultapps", g::APPS),
-    ("Startup apps", "ms-settings:startupapps", g::APPS),
-    ("Windows Update", "ms-settings:windowsupdate", g::RESTART),
-    ("Power and sleep", "ms-settings:powersleep", g::POWER),
-    ("Storage", "ms-settings:storagesense", g::DISK),
-    ("Mouse", "ms-settings:mousetouchpad", g::SETTINGS),
-    ("Keyboard", "ms-settings:easeofaccess-keyboard", g::KEYBOARD),
-    ("Language and region", "ms-settings:regionlanguage", g::GLOBE),
-    ("Date and time", "ms-settings:dateandtime", g::CLOCK),
-    ("Printers and scanners", "ms-settings:printers", g::FILE),
-    ("Accounts", "ms-settings:yourinfo", g::PERSON),
-    ("Privacy and security", "ms-settings:privacy", g::SHIELD),
-    ("Windows Security", "windowsdefender:", g::SHIELD),
-    ("Night light", "ms-settings:nightlight", g::NIGHT),
-    ("Taskbar", "ms-settings:taskbar", g::APPS),
-    ("About this PC", "ms-settings:about", g::INFO),
+/// Pages of Windows settings, Control Panel applets, and system tools with English + Vietnamese accentless keywords.
+/// `(display_name_en, keywords, target, glyph)`
+const PAGES: &[(&str, &str, &str, char)] = &[
+    ("Display", "screen monitor resolution scaling hdr refresh man hinh do phan giai", "ms-settings:display", g::SCREEN),
+    ("Sound", "audio volume speaker microphone output input am thanh loa mic", "ms-settings:sound", g::SPEAKER),
+    ("Bluetooth and devices", "bluetooth device mouse keyboard headset thiet bi tai nghe", "ms-settings:bluetooth", g::BLUETOOTH),
+    ("Wi-Fi", "wifi wireless network internet mang khong day", "ms-settings:network-wifi", g::WIFI[4]),
+    ("Ethernet", "lan cable wired network mang day", "ms-settings:network-ethernet", g::ETHERNET),
+    ("Network and internet", "network internet connection mang ket noi", "ms-settings:network", g::NETWORK),
+    ("VPN", "vpn virtual private network mang ao", "ms-settings:network-vpn", g::SHIELD),
+    ("Proxy", "proxy server http socks mang", "ms-settings:network-proxy", g::GLOBE),
+    ("Wallpaper", "background desktop theme hinh nen", "ms-settings:personalization-background", g::PICTURE),
+    ("Colours", "color theme dark light accent mau sac giao dien", "ms-settings:personalization-colors", g::BRUSH),
+    ("Installed apps", "apps programs uninstall remove ung dung go cai dat", "ms-settings:appsfeatures", g::APPS),
+    ("Default apps", "default browser file association ung dung mac dinh", "ms-settings:defaultapps", g::APPS),
+    ("Startup apps", "boot startup autorun khoi dong cung windows", "ms-settings:startupapps", g::APPS),
+    ("Windows Update", "update patch upgrade cap nhat", "ms-settings:windowsupdate", g::RESTART),
+    ("Power and sleep", "battery power sleep energy pin nguon dien che do ngu", "ms-settings:powersleep", g::POWER),
+    ("Storage", "disk space cleanup storage o dia dung luong don dep", "ms-settings:storagesense", g::DISK),
+    ("Mouse", "pointer touchpad cursor scroll chuot con tro", "ms-settings:mousetouchpad", g::SETTINGS),
+    ("Keyboard", "typing layout shortcut ban phim go phim", "ms-settings:easeofaccess-keyboard", g::KEYBOARD),
+    ("Language and region", "language locale keyboard region ngon ngu vung", "ms-settings:regionlanguage", g::GLOBE),
+    ("Date and time", "clock timezone ntp ngay gio mui gio", "ms-settings:dateandtime", g::CLOCK),
+    ("Printers and scanners", "print printer scanner may in", "ms-settings:printers", g::FILE),
+    ("Accounts", "user profile microsoft account tai khoan", "ms-settings:yourinfo", g::PERSON),
+    ("Privacy and security", "privacy permission security bao mat quyen rieng tu", "ms-settings:privacy", g::SHIELD),
+    ("Microphone privacy", "mic microphone permission quyen mic", "ms-settings:privacy-microphone", g::MIC),
+    ("Camera privacy", "webcam camera permission quyen camera", "ms-settings:privacy-webcam", g::CAMERA),
+    ("Windows Security", "defender antivirus virus malware bao mat diet virus", "windowsdefender:", g::SHIELD),
+    ("Notifications settings", "alerts banner do not disturb thong bao", "ms-settings:notifications", g::BELL),
+    ("Clipboard settings", "copy paste history bo nho tam", "ms-settings:clipboard", g::STASH),
+    ("Multitasking", "snap virtual desktop windows da nhiem", "ms-settings:multitasking", g::WINDOW),
+    ("Game Mode", "gaming fps game che do choi game", "ms-settings:gaming-gamemode", g::APPS),
+    ("Accessibility", "ease of access narrator magnifier tro nang", "ms-settings:easeofaccess", g::ACCESS),
+    ("Recovery", "reset troubleshoot backup khoi phuc", "ms-settings:recovery", g::RESTART),
+    ("Optional features", "features wsl hyper-v tinh nang tuy chon", "ms-settings:optionalfeatures", g::APPS),
+    ("Night light", "blue light warm screen anh sang xanh", "ms-settings:nightlight", g::NIGHT),
+    ("Taskbar", "taskbar tray dock thanh tac vu", "ms-settings:taskbar", g::APPS),
+    ("About this PC", "system specs cpu ram version thong tin may tinh", "ms-settings:about", g::INFO),
+    ("Control Panel", "control panel bang dieu khien", "control.exe", g::SETTINGS),
+    ("Device Manager", "driver hardware device quan ly thiet bi", "devmgmt.msc", g::CPU),
+    ("Disk Management", "partition volume disk format quan ly o dia phan vung", "diskmgmt.msc", g::DISK),
+    ("Services", "windows service daemon dich vu he thong", "services.msc", g::SETTINGS),
+    ("Registry Editor", "regedit registry", "regedit.exe", g::CODE),
+    ("System Information", "msinfo32 hardware specs thong tin he thong", "msinfo32.exe", g::INFO),
+    ("Environment Variables", "path env environment variable bien moi truong", "env:", g::CODE),
+    ("Event Viewer", "logs crash errors nhat ky su kien", "eventvwr.msc", g::INFO),
+    ("Resource Monitor", "cpu ram disk network monitor theo doi tai nguyen", "resmon.exe", g::SPEED),
+    ("Windows Firewall", "firewall inbound outbound port tuong lua", "wf.msc", g::SHIELD),
+    ("Command Prompt", "cmd terminal shell dong lenh", "cmd.exe", g::CODE),
+    ("PowerShell", "ps powershell terminal shell", "powershell.exe", g::CODE),
+    ("Remote Desktop", "rdp mstsc remote desktop ket noi tu xa", "mstsc.exe", g::SCREEN),
+    ("Power plans", "powercfg plan battery goi nguon dien", "powercfg.cpl", g::POWER),
+    ("Programs and Features", "appwiz uninstall programs go cai dat", "appwiz.cpl", g::APPS),
+    ("Network connections", "ncpa adapter dns ip ket noi mang", "ncpa.cpl", g::NETWORK),
 ];
 
-fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
-    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], score }
+fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, group: SearchGroup, act: Act, score: i32) -> Hit {
+    Hit { title: title.into(), sub: sub.into(), icon, act, kind, group, path: String::new(), size: None, modified: None, more: vec![], score }
 }
 
 pub fn app_hit(st: &State, id: &str, score: i32) -> Hit {
     let key = st.cfg.bar.icons.get(id).cloned().unwrap_or(id.into());
     let game = id.starts_with("steam:");
-    let mut h = hit(&st.app_name(id), "", IconRef::App(key), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
+    let mut h = hit(&st.app_name(id), "", IconRef::App(key), if game { tr("Game") } else { tr("App") }, SearchGroup::Apps, Act::Launch(id.into()), score);
+    if let Some(a) = st.app(id) {
+        h.path = if !a.target.is_empty() {
+            a.target.clone()
+        } else if !a.shortcut.is_empty() {
+            a.shortcut.clone()
+        } else {
+            a.place.clone()
+        };
+    }
     h.more = with_app(st, id).concat();
     h
 }
+
 /// Where the program of an app is.
 pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
     let a = st.app(id);
@@ -56,6 +96,7 @@ pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
     };
     Some((g::FOLDER, tr("Open file location"), act))
 }
+
 /// Where the Start Menu shortcut of an app is; falls back to `place` when there is no `.lnk`.
 pub fn start_place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
     let is_lnk = |p: &str| p.contains(":\\") && p.to_lowercase().ends_with(".lnk");
@@ -67,6 +108,7 @@ pub fn start_place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
     }
     place(st, id)
 }
+
 /// What else can be done with an app: to run it, to have it at hand, to be rid of it.
 pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     let mut run = vec![];
@@ -91,6 +133,7 @@ pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
     };
     [run, v, gone]
 }
+
 /// After something was pinned or unpinned, with the results still on the screen.
 pub fn pins_changed(st: &mut State) {
     let more: Vec<_> = st.results.iter().map(|h| if let Act::Launch(id) = &h.act { Some(with_app(st, id).concat()) } else { None }).collect();
@@ -98,9 +141,15 @@ pub fn pins_changed(st: &mut State) {
         h.more = more.unwrap_or(std::mem::take(&mut h.more));
     }
 }
-pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
+
+pub fn file_hit(query: &str, f: &smooth_platform::files::Hit, now: i64) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
+    let score = search::score_file(query, &f.name, f.folder, f.modified, now).unwrap_or(60);
+    let group = if f.folder { SearchGroup::Folders } else { SearchGroup::Documents };
+    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, group, Act::Url(f.path.clone()), score);
+    h.path = f.path.clone();
+    h.size = f.size;
+    h.modified = f.modified;
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
     h
 }
@@ -111,23 +160,25 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if q.is_empty() {
         return vec![];
     }
+    let now = smooth_platform::util::now();
     let mut v = vec![];
     if let Some(x) = calc::eval(q, smooth_platform::util::decimal_comma()) {
         let s = calc::show(x);
-        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
+        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), SearchGroup::Commands, Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
     if let Some(s) = quickadd::timer(q) {
-        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
+        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), SearchGroup::Commands, Act::Timer(s), 990));
     }
     if let Some((name, url)) = search::shortcut(q) {
-        v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
+        v.push(hit(&format!("{}: {}", name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), SearchGroup::Web, Act::Url(url), 950));
     }
     for a in &st.apps {
         if let Some(s) = search::score(q, &a.name) {
-            // Something already open or pinned is more likely to be meant.
+            // Something already open, pinned, or frequently launched ranks higher.
             let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
-            v.push(app_hit(st, &a.id, s + known));
+            let freq = (st.usage.frecency(&a.id, now) * 28.0).min(120.0) as i32;
+            v.push(app_hit(st, &a.id, s + known + freq));
         }
     }
     let commands: [(&'static str, char, Act); 13] = [
@@ -150,33 +201,42 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30));
+            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), SearchGroup::Commands, act, s - 30));
         }
     }
-    for (name, url, glyph) in PAGES {
-        if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), Act::Url(url.to_string()), s - 45));
+    for (name, keywords, target, glyph) in PAGES {
+        let title_score = search::score(q, tr(name)).max(search::score(q, name));
+        let kw_score = search::score(q, keywords).map(|s| s - 80);
+        if let Some(s) = title_score.max(kw_score) {
+            let act = if *target == "env:" { Act::LaunchCommand("rundll32.exe".into(), "sysdm.cpl,EditEnvironmentVariables".into(), false) } else { Act::Url(target.to_string()) };
+            let mut h = hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), SearchGroup::Settings, act, s - 45);
+            if !target.starts_with("ms-settings:") && *target != "env:" && *target != "windowsdefender:" {
+                h.sub = tr("System tool").into();
+            }
+            v.push(h);
         }
     }
     for w in &st.wins {
         if q.chars().count() >= 3 {
             if let Some(s) = search::score(q, &w.title).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
-                v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
+                v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), SearchGroup::Windows, Act::Window(w.hwnd), s - 70));
             }
         }
     }
     if let Some(u) = search::as_url(q) {
-        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
+        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), SearchGroup::Web, Act::Url(u), 940));
     }
     let e = st.cfg.search.engine;
-    v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+    v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), SearchGroup::Web, Act::Url(e.url(q)), 40));
     sort(&mut v);
     v
 }
+
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
 }
+
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
@@ -185,6 +245,101 @@ pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
         sort(&mut v);
     }
     v
+}
+
+/// A named section of results for the grouped Start search view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchSection {
+    pub group: SearchGroup,
+    pub items: Vec<usize>,
+}
+
+/// Group sorted `results` into sections matching the selected `SearchTab`.
+pub fn sections(results: &[Hit], tab: SearchTab) -> Vec<SearchSection> {
+    if results.is_empty() {
+        return vec![];
+    }
+    let mut out = Vec::new();
+    match tab {
+        SearchTab::All => {
+            let mut skip = None;
+            if results[0].score >= 150 && !(results[0].group == SearchGroup::Web && results[0].score <= 40) {
+                out.push(SearchSection { group: SearchGroup::BestMatch, items: vec![0] });
+                skip = Some(0);
+            }
+            let mut total = out.iter().map(|s| s.items.len()).sum::<usize>();
+            for grp in [SearchGroup::Apps, SearchGroup::Documents, SearchGroup::Folders, SearchGroup::Settings, SearchGroup::Commands, SearchGroup::Windows, SearchGroup::Web] {
+                if total >= 30 {
+                    break;
+                }
+                let cap = 6.min(30 - total);
+                let items: Vec<usize> = results.iter().enumerate().filter(|(i, h)| Some(*i) != skip && h.group == grp).map(|(i, _)| i).take(cap).collect();
+                if !items.is_empty() {
+                    total += items.len();
+                    out.push(SearchSection { group: grp, items });
+                }
+            }
+        }
+        SearchTab::Apps => {
+            for (grp, cap) in [(SearchGroup::Apps, 20), (SearchGroup::Windows, 10)] {
+                let items: Vec<usize> = results.iter().enumerate().filter(|(_, h)| h.group == grp).map(|(i, _)| i).take(cap).collect();
+                if !items.is_empty() {
+                    out.push(SearchSection { group: grp, items });
+                }
+            }
+        }
+        SearchTab::Documents => {
+            for (grp, cap) in [(SearchGroup::Documents, 18), (SearchGroup::Folders, 12)] {
+                let items: Vec<usize> = results.iter().enumerate().filter(|(_, h)| h.group == grp).map(|(i, _)| i).take(cap).collect();
+                if !items.is_empty() {
+                    out.push(SearchSection { group: grp, items });
+                }
+            }
+        }
+        SearchTab::Settings => {
+            for (grp, cap) in [(SearchGroup::Settings, 20), (SearchGroup::Commands, 10)] {
+                let items: Vec<usize> = results.iter().enumerate().filter(|(_, h)| h.group == grp).map(|(i, _)| i).take(cap).collect();
+                if !items.is_empty() {
+                    out.push(SearchSection { group: grp, items });
+                }
+            }
+        }
+        SearchTab::Web => {
+            let items: Vec<usize> = results.iter().enumerate().filter(|(_, h)| h.group == SearchGroup::Web).map(|(i, _)| i).take(15).collect();
+            if !items.is_empty() {
+                out.push(SearchSection { group: SearchGroup::Web, items });
+            }
+        }
+    }
+    out
+}
+
+/// Flattened real indices into `results` in visual display order for the active tab.
+pub fn visible_indices(results: &[Hit], tab: SearchTab) -> Vec<usize> {
+    sections(results, tab).into_iter().flat_map(|s| s.items).collect()
+}
+
+pub fn group_label(g: SearchGroup) -> &'static str {
+    match g {
+        SearchGroup::BestMatch => tr("Best match"),
+        SearchGroup::Apps => tr("Apps"),
+        SearchGroup::Documents => tr("Documents"),
+        SearchGroup::Folders => tr("Folders"),
+        SearchGroup::Settings => tr("Settings"),
+        SearchGroup::Commands => tr("Commands"),
+        SearchGroup::Windows => tr("Open windows"),
+        SearchGroup::Web => tr("Web"),
+    }
+}
+
+pub fn tab_label(t: SearchTab) -> &'static str {
+    match t {
+        SearchTab::All => tr("All"),
+        SearchTab::Apps => tr("Apps"),
+        SearchTab::Documents => tr("Documents"),
+        SearchTab::Settings => tr("Settings"),
+        SearchTab::Web => tr("Web"),
+    }
 }
 
 #[cfg(test)]
@@ -210,6 +365,38 @@ mod tests {
         assert_eq!(first("shut"), "Shut down");
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
+    }
+    #[test]
+    fn grouping_tabs_and_settings_keywords() {
+        let mut st = state();
+        let res = results(&st, "tuong lua");
+        assert!(res.iter().any(|h| h.title == "Windows Firewall" && h.group == SearchGroup::Settings));
+
+        let mut mix = results(&st, "no");
+        mix.push(file_hit(
+            "no",
+            &smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\Users\me\notes.txt".into(), folder: false, size: Some(120), modified: Some(1_767_000_000) },
+            1_767_000_100,
+        ));
+        sort(&mut mix);
+
+        let all_secs = sections(&mix, SearchTab::All);
+        assert_eq!(all_secs[0].group, SearchGroup::BestMatch);
+        assert!(all_secs.iter().any(|s| s.group == SearchGroup::Documents));
+
+        let doc_vis = visible_indices(&mix, SearchTab::Documents);
+        assert!(!doc_vis.is_empty());
+        assert!(doc_vis.iter().all(|&i| matches!(mix[i].group, SearchGroup::Documents | SearchGroup::Folders)));
+
+        let web_vis = visible_indices(&mix, SearchTab::Web);
+        assert!(!web_vis.is_empty());
+        assert!(web_vis.iter().all(|&i| mix[i].group == SearchGroup::Web));
+
+        // Frecency boosts frequently used app ahead of similarly named app.
+        let now = smooth_platform::util::now();
+        st.usage.record("notion", now, 10.0);
+        let ranked = results(&st, "no");
+        assert_eq!(ranked[0].title, "Notion");
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {
@@ -284,7 +471,7 @@ mod tests {
     fn refresh_drops_uninstalled_apps_and_keeps_files() {
         let mut st = state();
         let mut prev = results(&st, "notep");
-        prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
+        prev.push(file_hit("notep", &smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false, size: None, modified: None }, 0));
         st.apps.retain(|a| a.id != "notepad");
         let after = refresh(&st, "notep", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));

@@ -94,6 +94,13 @@ fn agenda_height(st: &State) -> f32 {
     }
 }
 
+fn calendar_grid_height(st: &State) -> f32 {
+    match st.cal_view {
+        CalendarView::Days => 22.0 + weeks(st) as f32 * 40.0,
+        CalendarView::Months | CalendarView::Years => 3.0 * 48.0 + 14.0,
+    }
+}
+
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
@@ -107,7 +114,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         y += 36.0 + 10.0 + list_height(st) + 10.0;
     }
     if h.calendar {
-        y += 34.0 + 22.0 + weeks(st) as f32 * 40.0 + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
+        y += 34.0 + calendar_grid_height(st) + 8.0 + agenda_height(st) + 8.0 + 40.0 + PAD - 4.0;
     }
     (W, y.min(ctx.h - 24.0))
 }
@@ -565,47 +572,104 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
     let mut head = a.cut_top(34.0);
-    let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
-    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
-    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
-    if st.day != today {
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), Act::CalendarStep(1));
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), Act::CalendarStep(-1));
+    if st.day != today || st.cal_view != CalendarView::Days {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = smooth_core::i18n::month_year(st.day);
-    let w = ui.p.measure(&title, 14.0, 600) + 34.0;
-    let mut t = head.cut_left(w);
-    ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-    ui.p.icon(g::DOWN, t.cut_right(20.0), 10.0, c.dim);
+    let year_base = st.cal_cursor.y.div_euclid(12) * 12;
+    let (title, title_act, title_label) = match st.cal_view {
+        CalendarView::Days => (smooth_core::i18n::month_year(st.day), Act::CalendarView(CalendarView::Months), tr("Choose month")),
+        CalendarView::Months => (st.cal_cursor.y.to_string(), Act::CalendarView(CalendarView::Years), tr("Choose year")),
+        CalendarView::Years => (format!("{year_base}–{}", year_base + 11), Act::CalendarView(CalendarView::Days), tr("Back to calendar")),
+    };
+    let w = ui.p.measure(&title, 14.0, 600) + 18.0;
+    let t = head.cut_left(w);
+    ui.spot(t.inset(-2.0, 3.0), title_label, 9.0, title_act);
     ui.text(&title, t, 14.0, 600, c.text);
-
-    let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
-    let names = a.cut_top(22.0).columns(7, 4.0);
-    for (i, r) in names.into_iter().enumerate() {
-        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
+    if st.cal_view == CalendarView::Days {
+        head.cut_left(2.0);
+        let chev = if st.month { g::UP } else { g::DOWN };
+        let label = if st.month { tr("One week") } else { tr("Whole month") };
+        ui.icon_button(head.cut_left(26.0).center(26.0, 26.0), chev, label, Act::Month).role = Role::Toggle(st.month);
     }
-    for week in 0..weeks(st) {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
-            let d = first.add((week * 7 + i) as i64);
-            let on = d == st.day;
-            let q = r.center(36.0, 36.0);
-            if on {
-                ui.p.fill(q, 12.0, c.accent);
-            } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
+
+    match st.cal_view {
+        CalendarView::Days => {
+            let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
+            let names = a.cut_top(22.0).columns(7, 4.0);
+            for (i, r) in names.into_iter().enumerate() {
+                ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
             }
-            let col = if on {
-                c.on_accent
-            } else if st.month && d.m != st.day.m {
-                c.faint
-            } else {
-                c.text
-            };
-            ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
-            for k in 0..st.agenda(d).len().min(3) {
-                let n = st.agenda(d).len().min(3) as f32;
-                ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+            for week in 0..weeks(st) {
+                for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+                    let d = first.add((week * 7 + i) as i64);
+                    let on = d == st.day;
+                    let q = r.center(36.0, 36.0);
+                    if on {
+                        ui.p.fill(q, 12.0, c.accent);
+                    } else if d == today {
+                        ui.p.stroke(q, 12.0, 1.5, c.accent);
+                    }
+                    let col = if on {
+                        c.on_accent
+                    } else if st.month && d.m != st.day.m {
+                        c.faint
+                    } else {
+                        c.text
+                    };
+                    ui.center(&d.d.to_string(), rect(q.x, q.y - 1.0, q.w, q.h - 4.0), 13.5, 600, col);
+                    for k in 0..st.agenda(d).len().min(3) {
+                        let n = st.agenda(d).len().min(3) as f32;
+                        ui.p.circle(q.cx() + (k as f32 - (n - 1.0) / 2.0) * 5.0, q.bottom() - 6.5, 1.7, if on { c.on_accent } else { c.accent });
+                    }
+                    ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+                }
             }
-            ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
+        }
+        CalendarView::Months => {
+            a.cut_top(6.0);
+            for row in 0..3 {
+                let cols = a.cut_top(48.0).inset(0.0, 3.0).columns(4, 6.0);
+                for (col_i, q) in cols.into_iter().enumerate() {
+                    let m = (row * 4 + col_i + 1) as u8;
+                    let selected = st.cal_cursor.y == st.day.y && m == st.day.m;
+                    let current = st.cal_cursor.y == today.y && m == today.m;
+                    if selected {
+                        ui.p.fill(q, 12.0, c.accent);
+                    } else if current {
+                        ui.p.stroke(q, 12.0, 1.5, c.accent);
+                    } else {
+                        ui.p.fill(q, 12.0, c.card);
+                    }
+                    let name = smooth_core::i18n::month(m);
+                    ui.center(name, q, 12.5, if selected || current { 600 } else { 400 }, if selected { c.on_accent } else { c.text });
+                    ui.spot(q, name, 12.0, Act::CalendarPickMonth(m)).role = Role::Radio(selected);
+                }
+            }
+            a.cut_top(8.0);
+        }
+        CalendarView::Years => {
+            a.cut_top(6.0);
+            for row in 0..3 {
+                let cols = a.cut_top(48.0).inset(0.0, 3.0).columns(4, 6.0);
+                for (col_i, q) in cols.into_iter().enumerate() {
+                    let y = year_base + (row * 4 + col_i) as i32;
+                    let selected = y == st.day.y;
+                    let current = y == today.y;
+                    if selected {
+                        ui.p.fill(q, 12.0, c.accent);
+                    } else if current {
+                        ui.p.stroke(q, 12.0, 1.5, c.accent);
+                    } else {
+                        ui.p.fill(q, 12.0, c.card);
+                    }
+                    let label = y.to_string();
+                    ui.center(&label, q, 13.0, if selected || current { 600 } else { 400 }, if selected { c.on_accent } else { c.text });
+                    ui.spot(q, &label, 12.0, Act::CalendarPickYear(y)).role = Role::Radio(selected);
+                }
+            }
+            a.cut_top(8.0);
         }
     }
     a.cut_top(8.0);
@@ -737,6 +801,41 @@ mod tests {
         assert!((more.r.y - clear.r.y).abs() < 0.5, "both stash buttons share one row");
         assert!(more.r.bottom() <= body_r.y && clear.r.bottom() <= body_r.y, "both stash buttons must sit above the scrollable list");
         assert!(!body_out.spots.iter().any(|s| matches!(s.act, Act::StashClear | Act::Open(What::Clips))));
+    }
+
+    #[test]
+    fn calendar_exposes_separate_month_toggle_and_month_year_grids() {
+        let (_q, gfx) = test_gfx();
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+        let layer = gfx.layer().unwrap();
+        let mut st = State::new(Default::default(), look);
+        let paint = |st: &State| {
+            let (pw, ph) = size(st, ctx);
+            let mut out = Out::default();
+            layer
+                .paint(pw, ph, 1.0, |p| {
+                    let mut ui = Ui::new(p, st, ctx);
+                    draw(&mut ui);
+                    out = ui.out;
+                })
+                .unwrap();
+            out
+        };
+
+        let days_out = paint(&st);
+        assert!(days_out.spots.iter().any(|s| matches!(s.act, Act::CalendarView(CalendarView::Months))));
+        assert!(days_out.spots.iter().any(|s| matches!(s.act, Act::Month)));
+
+        st.cal_view = CalendarView::Months;
+        let months_out = paint(&st);
+        assert!(months_out.spots.iter().any(|s| matches!(s.act, Act::CalendarView(CalendarView::Years))));
+        assert_eq!(months_out.spots.iter().filter(|s| matches!(s.act, Act::CalendarPickMonth(_))).count(), 12);
+
+        st.cal_view = CalendarView::Years;
+        let years_out = paint(&st);
+        assert!(years_out.spots.iter().any(|s| matches!(s.act, Act::CalendarView(CalendarView::Days))));
+        assert_eq!(years_out.spots.iter().filter(|s| matches!(s.act, Act::CalendarPickYear(_))).count(), 12);
     }
 
     #[test]

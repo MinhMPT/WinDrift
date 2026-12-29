@@ -848,6 +848,8 @@ impl App {
                     self.st.start_category = None;
                     self.st.start_folder = None;
                     self.st.start_origin = None;
+                } else {
+                    self.st.search_tab = smooth_core::search::SearchTab::All;
                 }
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 120);
@@ -910,19 +912,28 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            VK_TAB if searching && self.focus.is_none() => {
+                self.st.search_tab = self.st.search_tab.step(if shift { -1 } else { 1 });
+                self.st.selected = 0;
+                self.dirty |= topic::SEARCH | topic::VIEW;
+                return;
+            }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+                let n = crate::search::visible_indices(&self.st.results, self.st.search_tab).len();
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
+                    self.reveal = true;
                     self.dirty |= topic::SEARCH;
                 }
                 return;
             }
             VK_RETURN if self.focus.is_none() => {
                 if searching {
-                    let hit = self.st.results.get(self.st.selected).cloned();
+                    let vis = crate::search::visible_indices(&self.st.results, self.st.search_tab);
+                    let real = vis.get(self.st.selected).copied();
+                    let hit = real.and_then(|i| self.st.results.get(i).cloned());
                     if let Some(h) = hit {
                         let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());
                         self.act(admin.unwrap_or(h.act), self.keyboard());

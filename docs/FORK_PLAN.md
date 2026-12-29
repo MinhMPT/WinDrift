@@ -138,7 +138,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 
 14. **Cấu hình, build & repo**
     - Bổ sung Windows feature cần thiết trong `Cargo.toml`, bỏ qua `/graphify-out/` trong `.gitignore`, cập nhật CI/release workflows cho tên binary `windrift.exe`.
-    - Tích hợp ký số **SignPath Foundation** có điều kiện trong `.github/workflows/release.yml` (tự chạy khi `vars.SIGNPATH_ORGANIZATION_ID` được cấu hình, tính `SHA256SUMS.txt` và `actions/attest@v4` **sau khi ký**), thêm chính sách bảo mật & Code Signing Policy tại `SECURITY.md` *(mới)* và mục **Code Signing** trong `README.md`.
+    - Đã dọn dẹp hoàn toàn cấu hình ký số **SignPath Foundation** khỏi `.github/workflows/release.yml`, `SECURITY.md`, `README.md`, `CHANGELOG.md` (giữ `SHA256SUMS.txt` và `actions/attest@v4`, nâng cấp `release.yml` hỗ trợ cập nhật/ghi đè release khi push lại cùng tag sửa lỗi).
     - Xóa `.github/announce.py` và `docs/images/discord.webp` không còn dùng từ upstream.
     - **File chính:** `Cargo.toml`, `Cargo.lock`, `.gitignore`, `.github/announce.py` *(xóa)*, `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `CHANGELOG.md`, `SECURITY.md` *(mới)*, `README.md`.
 
@@ -154,6 +154,19 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
     - **UI (Pill & Home panel):** hiển thị tối đa 2 nút hành động gọn trực tiếp trên Pill (hoặc `⋯` mở panel nổi `What::Note(id)`), dropdown `Menu::NoteSelect`, nút *Dismiss* theo `system:dismiss`, và khung trả lời mở rộng ngay trong thẻ tại Home → Thông báo (tự nới chiều cao danh sách từ `186px` lên `250px`).
     - **Giữ cố định & vuốt đóng:** thông báo `incomingCall` / `alarm` / `reminder` được giữ cố định trên Pill cho tới khi người dùng bấm xử lý hoặc đóng (vẫn tôn trọng DND, Focus timer và game fullscreen), kèm thao tác kéo vuốt chuột trên Pill về phía mép dock (xuống ở Bottom / lên ở Top) để đóng nhanh.
     - **File chính:** `Cargo.toml`, `Cargo.lock`, `crates/core/src/toast.rs`, `crates/core/src/lang/vi.txt`, `crates/platform/examples/probe.rs`, `crates/platform/src/notify.rs`, `crates/shell/src/acts.rs`, `crates/shell/src/app.rs`, `crates/shell/src/input.rs`, `crates/shell/src/overlay.rs`, `crates/shell/src/render.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/views/mod.rs`.
+
+17. **Tự động hiển thị tiến trình tải xuống từ mọi trình duyệt** *(bản sửa lỗi v0.6.1)*
+    - **Core (`crates/core/src/downloads.rs`):** tracker thuần Rust theo dõi file tạm trình duyệt (`.crdownload`, `.part`, `.opdownload`, `.download`, `.partial`, `.tmp` khi tăng kích thước/khớp DB), xử lý `Unconfirmed <digits>.crdownload`, cặp placeholder 0 byte của Firefox, tốc độ trung bình động (EMA), phát hiện hoàn tất/hủy, `dismiss`/`clear_completed`.
+    - **Platform (`crates/platform/src/downloads.rs`):** theo dõi `FOLDERID_Downloads` + thư mục bổ sung bằng `FindFirstChangeNotificationW` (`INFINITE` khi rảnh để giữ 0% CPU, `500ms` khi đang tải), đọc read-only bản sao an toàn của Chromium `History` / Firefox `places.sqlite` (cờ share read/write/delete, giới hạn 64 MB) qua `winsqlite3` để lấy tổng dung lượng & `%`.
+    - **UI & cài đặt:** hiển thị `Pill::Download` trên mọi `PillMode`, bấm mở panel nổi `What::Downloads` (hoặc mở trực tiếp file khi 1 file vừa tải xong), kèm nút mở thư mục & công tắc `alerts.downloads` + ô `alerts.downloads_dir` trong **Settings → Notifications**.
+
+18. **Cải thiện tìm kiếm Start kiểu Windows 11 Search** *(bản sửa lỗi v0.6.1)*
+    - **Core & Platform:** thêm `SearchTab` (`All`/`Apps`/`Documents`/`Settings`/`Web`), `SearchGroup`, `score_file` (ưu tiên trùng tên gốc + ngày sửa + tiếng Việt không dấu), metadata `size`/`modified` cho `files::Hit`, và cache `files::quick_local` (`Desktop`/`Downloads`/`Documents`, TTL 30s) kết hợp Windows Search Indexer.
+    - **Shell & UI:** mở rộng `PAGES` lên 50+ mục Windows Settings / Control Panel / công cụ hệ thống kèm từ khóa tiếng Anh & tiếng Việt không dấu, cộng điểm `frecency` cho ứng dụng, thanh tab lọc (`Tab`/`Shift+Tab`), danh sách trái cuộn được chia nhóm (~30 mục), và pane chi tiết bên phải hiển thị đầy đủ metadata & tác vụ nhanh.
+
+19. **Bộ chọn ngày/tháng/năm nâng cao trong Lịch (Home menu)** *(bản sửa lỗi v0.6.1)*
+    - Tách riêng nút chevron thu gọn/mở rộng chế độ **Tuần ↔ Tháng** (`Act::Month`).
+    - Bấm tiêu đề **Tháng Năm** chuyển cấp `Days → Months (4×3) → Years (4×3)` kèm `<`/`>` nhảy từng tháng/tuần, năm hoặc 12 năm; chọn tháng tự mở lưới cả tháng để chọn đúng ngày ngay, nút **Hôm nay** quay về đúng ngày hiện tại.
 
 ### Danh sách đầy đủ file thay đổi
 
@@ -215,15 +228,6 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 ---
 
 ## 4. Dự định trong tương lai
-
-### [ ] Hỗ trợ `uiAccess="true"` (sau khi có chữ ký số SignPath Foundation)
-
-- Sau khi đơn **SignPath Foundation** được duyệt và release binary có chữ ký số tin cậy, cân nhắc cung cấp thêm bản cài vào `Program Files` với `uiAccess="true"` trong manifest (giữ song song bản portable `asInvoker` nếu cần).
-- Cho phép WinDrift chạy ở tầng `ZBID_UIACCESS` để vẽ đè lên cả *Task Manager — Always on top*, *On-Screen Keyboard* và đơn giản hóa/bỏ phụ thuộc helper Task Scheduler cho phím tắt toàn cục trên ứng dụng Administrator.
-
-### [ ] Ký cục bộ cho dev build & tài liệu giảm False Positive (Microsoft WDSI)
-
-- Chốt mục tiêu trước khi thêm script ký tự động cục bộ (`signtool.exe` / self-signed cert) và hướng dẫn nộp mẫu giảm false positive lên Microsoft Security Intelligence (WDSI).
 
 ### [ ] (Chỗ trống cho các ý tưởng tiếp theo)
 

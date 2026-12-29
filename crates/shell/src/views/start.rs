@@ -25,10 +25,10 @@ const CAT_BIG_ICON_MAX: f32 = 34.0;
 const CAT_MINI_ICON_MAX: f32 = 15.0;
 const OVERLAY_COLS: usize = 5;
 const OVERLAY_TILE: f32 = 96.0;
-pub const ROWS: usize = 7;
-const ROW: f32 = 50.0;
-/// The card next to the results: its picture, names and button, and a line for everything else that can be done.
-const CARD: f32 = 198.0;
+const SEARCH_W: f32 = 840.0;
+const SEARCH_H: f32 = 540.0;
+const SEARCH_ROW: f32 = 48.0;
+const SEARCH_HEAD: f32 = 26.0;
 const LINE: f32 = 34.0;
 
 /// What is pinned in Start: the user's choice, or else the taskbar's pins.
@@ -143,10 +143,7 @@ fn body_height(st: &State, area_w: f32) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
-        let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
-        // Enough for any of them, so that it stays as it is while going through the list.
-        let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (SEARCH_W.min(ctx.w - 24.0), SEARCH_H.min(ctx.h - 24.0));
     }
     if win11(st) {
         let (w, max_h) = win11_panel_size(ctx);
@@ -330,6 +327,9 @@ fn recent_grid(ui: &mut Ui, a: &mut Rect, heading: &'static str) {
 pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
+    if searching(st) {
+        return results_body(ui, a);
+    }
     if win11(st) {
         return body_win11(ui, a);
     }
@@ -550,63 +550,80 @@ fn body_win11(ui: &mut Ui, mut a: Rect) {
 
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let tab_items: Vec<_> = smooth_core::search::SearchTab::ALL.into_iter().map(|t| (crate::search::tab_label(t).to_string(), t == st.search_tab, Act::SearchTab(t))).collect();
+    ui.segments(a.cut_top(32.0), &tab_items);
+    a.cut_top(10.0);
+
     let mut foot = a.cut_bottom(20.0);
-    for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
+    for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("Tab", tr("Filter")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;
         let k = foot.cut_left(w);
         ui.p.fill(k, 6.0, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
         foot.cut_left(7.0);
-        let w = ui.p.measure(what, 11.5, 400) + 18.0;
+        let w = ui.p.measure(what, 11.5, 400) + 16.0;
         ui.text(what, foot.cut_left(w), 11.5, 400, c.faint);
     }
-    a.cut_bottom(12.0);
-    let mut side = a.cut_right(a.w * 0.4);
+    a.cut_bottom(10.0);
+
+    let sections = crate::search::sections(&st.results, st.search_tab);
+    let visible: Vec<usize> = sections.iter().flat_map(|s| s.items.iter().copied()).collect();
+    let mut side = a.cut_right(a.w * 0.44);
     a.cut_right(14.0);
-    if st.results.is_empty() {
+    if visible.is_empty() {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
-        let r = a.cut_top(ROW);
-        let q = r.inset(0.0, 1.5);
-        if i == st.selected {
-            ui.out.ring = Some((q, 13.0));
-        }
-        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
-        s.role = Role::Radio(i == st.selected);
-        s.alt = match (&h.act, &h.icon) {
-            (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
-            (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
-            _ => Act::None,
-        };
-        let mut r = q.inset(10.0, 0.0);
-        ui.picture(&h.icon, r.cut_left(30.0).center(28.0, 28.0));
-        r.cut_left(12.0);
-        let w = ui.p.measure(h.kind, 11.5, 400) + 4.0;
-        ui.right(h.kind, r.cut_right(w), 11.5, 400, c.faint);
-        r.cut_right(8.0);
-        if h.sub.is_empty() {
-            ui.text(&h.title, r, 13.5, 600, c.text);
-        } else {
-            ui.text(&h.title, rect(r.x, r.y + 5.0, r.w, 20.0), 13.5, 600, c.text);
-            ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
-        }
-    }
-    let Some(h) = st.results.get(st.selected) else { return };
+    let body_h: f32 = sections.iter().map(|s| SEARCH_HEAD + s.items.len() as f32 * SEARCH_ROW + 4.0).sum();
+    ui.out.body = Some((a, body_h));
+
+    let chosen_pos = st.selected.min(visible.len().saturating_sub(1));
+    let real_idx = visible[chosen_pos];
+    let Some(h) = st.results.get(real_idx) else { return };
     ui.card(side);
-    side = side.inset(14.0, 16.0);
+    side = side.inset(14.0, 14.0);
     let file = matches!(h.icon, IconRef::File(_));
-    let pic = side.cut_top(if file { 76.0 } else { 62.0 });
+    let pic = side.cut_top(if file { 74.0 } else { 56.0 });
     match &h.icon {
-        IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 72.0)),
-        i => ui.picture(i, pic.center(58.0, 58.0)),
+        IconRef::File(p) => ui.picture(&IconRef::File(format!("preview:{p}")), pic.center(110.0, 70.0)),
+        i => ui.picture(i, pic.center(52.0, 52.0)),
     }
+    side.cut_top(8.0);
+    let title_h = ui.p.shared().measure(&h.title, 15.0, 600, Some(side.w)).1.clamp(22.0, 42.0);
+    ui.p.text(&h.title, side.cut_top(title_h), TextStyle { size: 15.0, weight: 600, align: Align::Center, color: c.text, wrap: true });
+    ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(18.0), 12.0, 400, c.dim);
+
+    // Rich metadata block (Windows 11 Search details pane).
+    let mut meta: Vec<(&'static str, String)> = Vec::new();
+    meta.push((tr("Type"), h.kind.to_string()));
+    if !h.path.is_empty() {
+        meta.push((tr("Location"), h.path.clone()));
+    }
+    if let Some(sz) = h.size {
+        meta.push((tr("Size"), bytes(sz)));
+    }
+    if let Some(m) = h.modified.filter(|&m| m > 0) {
+        let d = smooth_core::date::Date::of(m);
+        let when = format!("{:04}-{:02}-{:02} {}", d.y, d.m, d.d, st.clock(smooth_core::date::minutes(m)));
+        meta.push((tr("Modified"), when));
+    }
+    if meta.len() > 1 || !h.path.is_empty() {
+        side.cut_top(8.0);
+        ui.p.fill(side.cut_top(1.0), 0.0, c.line);
+        side.cut_top(6.0);
+        for (label, val) in meta {
+            if side.h < 20.0 {
+                break;
+            }
+            let mut mr = side.cut_top(19.0);
+            let lw = 76.0;
+            ui.text(label, mr.cut_left(lw), 11.5, 600, c.faint);
+            ui.text(&val, mr, 11.5, 400, c.dim);
+        }
+    }
+
     side.cut_top(10.0);
-    ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
-    ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
-    side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    ui.button(side.cut_top(34.0), None, tr("Open"), Kind::Primary, Act::Result(real_idx));
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;
@@ -619,6 +636,47 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+}
+
+fn results_body(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let sections = crate::search::sections(&st.results, st.search_tab);
+    let mut flat = 0usize;
+    let total: usize = sections.iter().map(|s| s.items.len()).sum();
+    let selected = st.selected.min(total.saturating_sub(1));
+    for sec in sections {
+        ui.text(crate::search::group_label(sec.group), a.cut_top(SEARCH_HEAD).inset(8.0, 0.0), 11.5, 600, c.faint);
+        for real_idx in sec.items {
+            let Some(h) = st.results.get(real_idx) else { continue };
+            let r = a.cut_top(SEARCH_ROW);
+            let q = r.inset(2.0, 1.5);
+            let is_sel = flat == selected;
+            if is_sel {
+                ui.out.ring = Some((q, 12.0));
+            }
+            let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 12.0, Act::Result(real_idx));
+            s.role = Role::Radio(is_sel);
+            s.alt = match (&h.act, &h.icon) {
+                (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
+                (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
+                _ => Act::None,
+            };
+            let mut row = q.inset(10.0, 0.0);
+            ui.picture(&h.icon, row.cut_left(28.0).center(26.0, 26.0));
+            row.cut_left(10.0);
+            let kw = ui.p.measure(h.kind, 11.0, 400) + 4.0;
+            ui.right(h.kind, row.cut_right(kw), 11.0, 400, c.faint);
+            row.cut_right(8.0);
+            if h.sub.is_empty() {
+                ui.text(&h.title, row, 13.0, 600, c.text);
+            } else {
+                ui.text(&h.title, rect(row.x, row.y + 4.0, row.w, 20.0), 13.0, 600, c.text);
+                ui.text(&h.sub, rect(row.x, row.y + 23.0, row.w, 16.0), 11.5, 400, c.dim);
+            }
+            flat += 1;
+        }
+        a.cut_top(4.0);
     }
 }
 

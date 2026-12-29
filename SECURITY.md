@@ -9,22 +9,12 @@ If you discover a security issue in WinDrift, please report it responsibly inste
 
 Please allow reasonable time for investigation and a fix before public disclosure.
 
-## Code Signing Policy
-
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-### Build & Signing Process
+## Build & Verification
 
 - Official release binaries (`windrift.exe`) are built from this public repository using GitHub Actions on GitHub-hosted runners (`windows-latest`) triggered only by version tags (`v*`).
-- When SignPath signing is configured, unsigned build artifacts are submitted directly from the GitHub Actions workflow to SignPath with `wait-for-completion: true`.
-- Checksums (`SHA256SUMS.txt`) and GitHub build provenance attestations (`actions/attest`) are generated on the final signed binary.
+- Every release ships with a SHA-256 checksum (`SHA256SUMS.txt`) and a GitHub build provenance attestation (`actions/attest`) generated directly on the published binary.
 
-### Team Roles
-
-- **Committers and Reviewers:** [@MinhMPT](https://github.com/MinhMPT)
-- **Approvers:** [@MinhMPT](https://github.com/MinhMPT)
-
-### Privacy & Software Integrity
+## Privacy & Software Integrity
 
 - WinDrift contains no telemetry, tracking, analytics, or account requirements.
 - Optional network features are disabled or user-configured and documented in [README.md](README.md#privacy).

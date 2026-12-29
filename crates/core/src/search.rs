@@ -1,5 +1,38 @@
 //! Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
 
+/// Filter tabs shown at the top of Start search (Windows 11 Search style).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchTab {
+    #[default]
+    All,
+    Apps,
+    Documents,
+    Settings,
+    Web,
+}
+
+impl SearchTab {
+    pub const ALL: [SearchTab; 5] = [Self::All, Self::Apps, Self::Documents, Self::Settings, Self::Web];
+    pub fn step(self, dir: isize) -> Self {
+        let i = Self::ALL.iter().position(|&t| t == self).unwrap_or(0) as isize;
+        let next = (i + dir).rem_euclid(Self::ALL.len() as isize) as usize;
+        Self::ALL[next]
+    }
+}
+
+/// Visual result grouping in Start search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SearchGroup {
+    BestMatch,
+    Apps,
+    Documents,
+    Folders,
+    Settings,
+    Commands,
+    Windows,
+    Web,
+}
+
 pub fn fold(c: char) -> char {
     match c.to_lowercase().next().unwrap_or(c) {
         'ą' | 'á' | 'à' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ấ' | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ä' | 'å' => 'a',
@@ -81,6 +114,30 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
         .max()
 }
 
+/// Score a file or folder hit with exact-stem boost and mild recency weighting.
+pub fn score_file(query: &str, name: &str, is_folder: bool, modified: Option<i64>, now: i64) -> Option<i32> {
+    let stem = if is_folder { name } else { name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map_or(name, |(s, _)| s) };
+    let mut best = score(query, name).into_iter().chain(score(query, stem)).max()?;
+    let q_norm: String = query.split_whitespace().map(|w| w.chars().map(fold).collect::<String>()).collect::<Vec<_>>().join(" ");
+    let stem_norm: String = stem.chars().map(fold).collect();
+    if !q_norm.is_empty() && stem_norm == q_norm {
+        best += 120;
+    }
+    if let Some(m) = modified.filter(|&m| m > 0 && now >= m) {
+        let age_days = (now - m) / 86_400;
+        if age_days <= 7 {
+            best += 40;
+        } else if age_days <= 30 {
+            best += 20;
+        }
+    }
+    if is_folder {
+        best += 5;
+    }
+    // Keep file scores competitive with apps when the filename is an exact match, without beating exact apps.
+    Some((best / 2).max(50))
+}
+
 /// `yt lofi` and friends. Returns the label and the address.
 pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
     let (key, rest) = query.trim().split_once(' ')?;
@@ -148,6 +205,20 @@ mod tests {
             assert_eq!(score(typed, name), score(name, name), "{typed}");
         }
     }
+    #[test]
+    fn files_score_exact_stem_and_recency() {
+        let now = 1_767_000_000;
+        let exact = score_file("report", "report.docx", false, Some(now - 3600), now).unwrap();
+        let longer = score_file("report", "report_2025_final_draft.docx", false, Some(now - 3600), now).unwrap();
+        let old = score_file("report", "report.docx", false, Some(now - 90 * 86_400), now).unwrap();
+        assert!(exact > longer);
+        assert!(exact > old);
+        assert!(score_file("bao cao", "Báo cáo quý 4.xlsx", false, Some(now), now).is_some());
+        assert_eq!(SearchTab::All.step(1), SearchTab::Apps);
+        assert_eq!(SearchTab::All.step(-1), SearchTab::Web);
+        assert_eq!(SearchTab::Web.step(1), SearchTab::All);
+    }
+
     #[test]
     fn urls_and_shortcuts() {
         assert_eq!(as_url("github.com/x").as_deref(), Some("https://github.com/x"));

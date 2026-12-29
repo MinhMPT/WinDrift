@@ -33,6 +33,7 @@ pub enum Msg {
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    Downloads(Vec<smooth_core::downloads::DownloadItem>),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
@@ -300,17 +301,34 @@ pub fn files(link: &Link, query: String) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
-        const MAX: usize = 8;
+        const MAX: usize = 16;
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
+        let merge = |dst: &mut Vec<os::files::Hit>, more: Vec<os::files::Hit>| {
+            for h in more {
+                let key = h.path.to_ascii_lowercase();
+                if !dst.iter().any(|x| x.path.to_ascii_lowercase() == key) {
+                    dst.push(h);
+                }
+            }
+        };
+        let mut hits = os::files::quick_local(&query, MAX);
+        if !hits.is_empty() && current() {
             link.send(Msg::Files(query.clone(), hits.clone()));
+        }
+        if current() {
+            let indexed = os::files::search(&query, MAX).unwrap_or_default();
+            let before = hits.len();
+            merge(&mut hits, indexed);
+            if hits.len() != before && current() {
+                link.send(Msg::Files(query.clone(), hits.clone()));
+            }
         }
         if hits.len() < MAX && current() {
             let more = os::files::elsewhere(&query, MAX - hits.len());
-            if !more.is_empty() && current() {
-                hits.extend(more);
+            let before = hits.len();
+            merge(&mut hits, more);
+            if hits.len() != before && current() {
                 link.send(Msg::Files(query, hits));
             }
         }
