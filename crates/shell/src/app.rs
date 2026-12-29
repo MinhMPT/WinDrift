@@ -1536,6 +1536,10 @@ impl App {
             self.st.attention.remove(&h);
             if let Some(id) = self.st.owner.get(&h) {
                 self.st.blinking.remove(id);
+                if self.st.media_dismissed.as_ref().is_some_and(|(app, _, _)| app == id) {
+                    self.st.media_dismissed = None;
+                    self.dirty |= topic::MEDIA;
+                }
             }
             self.dirty |= topic::APPS;
         }
@@ -1561,6 +1565,13 @@ impl App {
             }
         }
         st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
+        if let Some(new_t) = &t {
+            if st.media_dismissed.as_ref().is_some_and(|(a, ti, ar)| *a != new_t.app || *ti != new_t.title || *ar != new_t.artist) {
+                st.media_dismissed = None;
+            }
+        } else {
+            st.media_dismissed = None;
+        }
         st.track = t;
         self.dirty |= topic::MEDIA;
         self.lyrics();
@@ -2435,6 +2446,13 @@ impl App {
             }
         }
         let list: Vec<wins::Win> = all.into_iter().filter(|(w, aside)| smooth_core::tasks::shown(&owner[&w.hwnd], *aside, &st.cfg.bar.always_show)).map(|w| w.0).collect();
+        // Maintain first-seen order for PreviewOrder::Opened.
+        st.win_order.retain(|h| list.iter().any(|w| w.hwnd == *h));
+        for w in &list {
+            if !st.win_order.contains(&w.hwnd) {
+                st.win_order.push(w.hwnd);
+            }
+        }
         // From here on the others do not exist.
         owner.retain(|h, _| list.iter().any(|w| w.hwnd == *h));
         st.away = list.iter().map(|w| w.hwnd).filter(|h| !on_bar && wins::elsewhere(*h)).collect();
@@ -2820,6 +2838,7 @@ impl App {
         match w {
             What::Start => {
                 self.st.start_folder = None;
+                self.st.search_tab = smooth_core::search::SearchTab::All;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.st.can_hibernate = util::session::can_hibernate();
@@ -2838,6 +2857,7 @@ impl App {
                     self.st.tab = Tab::Stash;
                 }
                 self.st.day = self.st.today();
+                self.st.cal_level = CalLevel::Days;
                 self.st.unfolded = None;
                 self.st.now = util::local_now();
             }
@@ -3338,22 +3358,22 @@ impl App {
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
                     self.toast(notify::Note {
-            id: 0,
-            app,
-            aumid: id,
-            title,
-            body,
-            at: util::now(),
-            face: None,
-            click: None,
-            source: None,
-            tray: icon,
-            asks: false,
-            silent: false,
-            scenario: Default::default(),
-            inputs: vec![],
-            actions: vec![],
-        });
+                        id: 0,
+                        app,
+                        aumid: id,
+                        title,
+                        body,
+                        at: util::now(),
+                        face: None,
+                        click: None,
+                        source: None,
+                        tray: icon,
+                        asks: false,
+                        silent: false,
+                        scenario: Default::default(),
+                        inputs: vec![],
+                        actions: vec![],
+                    });
                 }
             }
         }

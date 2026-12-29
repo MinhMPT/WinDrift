@@ -46,6 +46,49 @@ pub struct Hit {
     pub folder: bool,
 }
 
+/// Fast 30-second cached local scan of Desktop, Documents, Downloads, and Pictures (fallback/supplement to Windows Search).
+pub fn quick_local(query: &str, max: usize) -> Vec<Hit> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static CACHE: Mutex<Option<(Instant, Vec<Hit>)>> = Mutex::new(None);
+    let q = smooth_core::search::plain(query);
+    let words: Vec<&str> = q.split_whitespace().collect();
+    if words.is_empty() || max == 0 {
+        return vec![];
+    }
+    let all = {
+        let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let stale = guard.as_ref().is_none_or(|(t, _)| t.elapsed() >= Duration::from_secs(30));
+        if stale {
+            let mut items = Vec::new();
+            if let Some(h) = home() {
+                for sub in ["Desktop", "Documents", "Downloads", "Pictures"] {
+                    let dir = std::path::Path::new(&h).join(sub);
+                    let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+                    for entry in rd.flatten().take(200) {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if name.eq_ignore_ascii_case("desktop.ini") || name.starts_with('.') {
+                            continue;
+                        }
+                        let path = entry.path().to_string_lossy().into_owned();
+                        let folder = entry.file_type().is_ok_and(|t| t.is_dir());
+                        items.push(Hit { name, path, folder });
+                    }
+                }
+            }
+            *guard = Some((Instant::now(), items));
+        }
+        guard.as_ref().map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+    all.into_iter()
+        .filter(|h| {
+            let hay = smooth_core::search::plain(&h.name);
+            words.iter().all(|w| hay.contains(w))
+        })
+        .take(max)
+        .collect()
+}
+
 /// Files and folders under the user's profile whose name contains every word of `query`.
 pub fn search(query: &str, max: usize) -> Result<Vec<Hit>> {
     let Some((home, names)) = home().zip(names(query)) else { return Ok(vec![]) };

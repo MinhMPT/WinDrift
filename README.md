@@ -1,17 +1,25 @@
-<p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
-<h1 align="center">Smooth</h1>
-<p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
-<p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
+<p align="center"><img src="docs/images/dark.jpg" width="100%" alt="WinDrift dark theme: floating glass bar, quick settings, home panel and Start"></p>
+<h1 align="center">WinDrift</h1>
+<p align="center">A Windows 11 shell built on <a href="https://github.com/fursonek/smooth">Smooth v0.7.1</a>: floating glass bar, Start &amp; Search, interactive notifications, live downloads, clipboard transforms, and AI quotas.</p>
+<p align="center"><a href="https://github.com/MinhMPT/WinDrift/releases/latest">Download</a> · <a href="CHANGELOG.md">What is new</a></p>
 
 ![Dark theme: quick settings, home panel and Start above the bar](docs/images/dark.jpg)
 
-Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
+WinDrift takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
-> rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
+> **Version 0.7.0** — rebuilt cleanly on upstream Smooth `v0.7.1` (`0b93af7`) with WinDrift's signature features ported and upgraded. `windrift --try` starts it next to the normal taskbar and changes nothing.
 
-<p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
+### WinDrift highlights (on top of Smooth v0.7.1)
+
+- **Start & Search**: 8-category Start view (`AppsAs::Category`), expandable pinned rows, 5 filter tabs (`All / Settings / Apps / Documents / Web` with `Tab`), 65+ Windows Settings/Control Panel/MMC tools (English + accentless Vietnamese), direct `%VAR%`/URI launch, and fast local folder search alongside Windows Search & Everything.
+- **Interactive Notifications**: Inline text/selection replies, `<action>` buttons, floating reply panel, persistent calls/alarms/reminders, optional COM Do Not Disturb mode (`alerts.only_windrift`), chime when Windows is silenced, 4-edge swipe-to-dismiss, plus Smooth 0.7.1's instant polling and Electron click forwarding.
+- **Live Browser Downloads**: Active progress ring in the Pill, floating Downloads panel, and Home Downloads tab (with executable safety reveal).
+- **Clipboard Quick Transforms (`Ctrl+T`)**: 12 transforms (JSON format/minify, Base64, URL encode/decode, case, sort, dedupe, trim) next to Smooth 0.7.1's OCR, QR codes, and encrypted DPAPI stash.
+- **Antigravity AI Quota**: Automatic `agy usage --json` tracking (120s cache) alongside Claude, Codex, Orca, Copilot, OpenCode, and T3 Code.
+- **System Plumbing**: Detached Explorer launches, split-privilege `--key-hook` helper for global shortcuts over admin windows, atomic `tray_cache.bin` snapshot + UIPI forwarding, and Z-order protection.
+- **Home & Bar Polish**: Notifications tab first, `×` media dismiss, 3-level Calendar picker (`Days → Months → Years`) with Lunar Calendar preserved, quick `Lock dock layout`, `PreviewOrder`, and Status icon right-click menus.
+- **Languages**: Focused `en` & `vi` UI catalogs with accentless Vietnamese quick-add & OTP detection.
 
 ## What it does
 

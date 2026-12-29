@@ -76,6 +76,19 @@ pub fn letters(st: &State) -> Vec<(char, f32)> {
             }
             out
         }
+        AppsAs::Category => {
+            let mut out = vec![];
+            let all = listed(st);
+            let groups = smooth_core::start_cat::group_by_category_ranked(&all, |a| (&a.id, &a.name, &a.target, &a.folder), |_| 0.0);
+            for (cat, idxs) in groups {
+                let first = smooth_core::start_cat::letter_of(cat.name());
+                if out.last().is_none_or(|(c, _): &(char, f32)| *c != first) {
+                    out.push((first, y));
+                }
+                y += LETTER + idxs.len().div_ceil(cols(st, false)) as f32 * TILE;
+            }
+            out
+        }
     }
 }
 fn searching(st: &State) -> bool {
@@ -101,6 +114,11 @@ fn list_height(st: &State) -> f32 {
         _ if listed(st).is_empty() => 0.0,
         AppsAs::Grid => HEADING + listed(st).len().div_ceil(cols(st, false)) as f32 * TILE,
         AppsAs::List => HEADING + rows(st).iter().map(row_height).sum::<f32>(),
+        AppsAs::Category => {
+            let all = listed(st);
+            let groups = smooth_core::start_cat::group_by_category_ranked(&all, |a| (&a.id, &a.name, &a.target, &a.folder), |_| 0.0);
+            HEADING + groups.iter().map(|(_, idxs)| LETTER + idxs.len().div_ceil(cols(st, false)) as f32 * TILE).sum::<f32>()
+        }
     };
     pins_height(st, usize::MAX) + files_height(st) + apps
 }
@@ -115,7 +133,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
         let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
         let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 12.0 + list + 12.0 + 20.0 + PAD);
+        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 10.0 + 30.0 + 10.0 + list + 12.0 + 20.0 + PAD);
     }
     rest(st, ctx)
 }
@@ -314,10 +332,12 @@ fn grid(ui: &mut Ui, a: &mut Rect, folder: Option<u32>) {
     let cols = cols(st, folder.is_some());
     let drag = st.pin_drag.as_ref().filter(|d| d.folder == folder);
     let tiles = st.start_pins().tiles(folder).unwrap_or_default();
+    let max_tiles = if folder.is_none() && !st.cfg.search.start_pins_expanded && st.pin_drag.is_none() { cols * 2 } else { tiles.len() };
+    let shown = &tiles[..tiles.len().min(max_tiles)];
     if tiles.is_empty() && folder.is_none() {
         ui.text(tr("Right-click an app to pin it here"), a.cut_top(TILE).inset(6.0, 0.0), 13.0, 400, ui.c.faint);
     }
-    for row in tiles.chunks(cols) {
+    for row in shown.chunks(cols) {
         for (i, r) in a.cut_top(TILE).columns(cols, 0.0).into_iter().enumerate() {
             ui.out.pin_cells.push(r);
             let Some(tile) = row.get(i) else { continue };
@@ -352,7 +372,14 @@ pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if st.cfg.search.pinned {
-        ui.text(tr("Pinned"), a.cut_top(HEADER).inset(6.0, 0.0), 13.0, 600, c.dim);
+        let mut head = a.cut_top(HEADER).inset(6.0, 0.0);
+        let pin_count = st.start_pins().tiles(None).map_or(0, |t| t.len());
+        if pin_count > cols(st, false) * 2 {
+            let lbl = if st.cfg.search.start_pins_expanded { tr("Show less") } else { tr("Show all") };
+            let bw = ui.p.measure(lbl, 11.5, 600) + 18.0;
+            ui.button(head.cut_right(bw).center(bw, 22.0), None, lbl, Kind::Quiet, Act::StartPinsToggle);
+        }
+        ui.text(tr("Pinned"), head, 13.0, 600, c.dim);
         grid(ui, &mut a, None);
     }
     if recent(st) > 0 {
@@ -380,6 +407,9 @@ pub fn body(ui: &mut Ui) {
     ui.text(tr("All apps"), top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
+    }
+    if st.cfg.search.apps_as == AppsAs::Category {
+        return categories(ui, a);
     }
     let cols = cols(st, false);
     for row in listed(st).chunks(cols) {
@@ -422,8 +452,49 @@ fn list(ui: &mut Ui, mut a: Rect) {
     }
 }
 
+fn categories(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let all = listed(st);
+    let cols = cols(st, false);
+    let groups = smooth_core::start_cat::group_by_category_ranked(&all, |app| (&app.id, &app.name, &app.target, &app.folder), |_| 0.0);
+    for (cat, idxs) in groups {
+        ui.text(tr(cat.name()), a.cut_top(LETTER).inset(6.0, 0.0), 12.5, 600, c.dim);
+        for row in idxs.chunks(cols) {
+            for (&i, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
+                let app = all[i];
+                let q = r.inset(4.0, 3.0);
+                ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                app_icon(ui, tile_icon(q), &app.id);
+                tile_name(ui, r, &app.name);
+            }
+        }
+    }
+}
+
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
+    let mut tab_row = a.cut_top(30.0);
+    a.cut_top(10.0);
+    for tab in smooth_core::search::SearchTab::ALL {
+        let label = match tab {
+            smooth_core::search::SearchTab::All => tr("All"),
+            smooth_core::search::SearchTab::Settings => tr("Settings"),
+            smooth_core::search::SearchTab::Apps => tr("Apps"),
+            smooth_core::search::SearchTab::Documents => tr("Documents"),
+            smooth_core::search::SearchTab::Web => tr("Web"),
+        };
+        let on = st.search_tab == tab;
+        let w = ui.p.measure(label, 12.0, 600) + 22.0;
+        let r = tab_row.cut_left(w).inset(2.0, 2.0);
+        if on {
+            ui.p.fill(r, 12.0, c.accent);
+        } else {
+            ui.p.fill(r, 12.0, c.card);
+        }
+        ui.center(label, r, 12.0, 600, if on { c.on_accent } else { c.dim });
+        ui.spot(r, label, 12.0, Act::SearchTab(tab)).role = Role::Radio(on);
+        tab_row.cut_left(4.0);
+    }
     let mut foot = a.cut_bottom(20.0);
     for (key, what) in [("Enter", tr("Open")), ("Ctrl + Enter", tr("As administrator")), ("↑ ↓", tr("Choose")), ("Esc", tr("Close"))] {
         let w = ui.p.measure(key, 11.0, 600) + 12.0;

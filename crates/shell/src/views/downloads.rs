@@ -59,11 +59,7 @@ pub fn draw_row(ui: &mut Ui, item: &DownloadItem, r: smooth_core::Rect) {
     let c = ui.c;
     ui.p.fill(r, 12.0, c.card);
     let reveal_path = if item.is_completed() { item.path.clone() } else { item.temp_path.clone().unwrap_or_else(|| item.path.clone()) };
-    let open_act = if item.is_completed() && !smooth_core::downloads::starts_something(&item.name) {
-        Act::Url(item.path.clone())
-    } else {
-        Act::Reveal(reveal_path.clone())
-    };
+    let open_act = if item.is_completed() && !smooth_core::downloads::starts_something(&item.name) { Act::Url(item.path.clone()) } else { Act::Reveal(reveal_path.clone()) };
     ui.spot(r, &item.name, 12.0, open_act);
 
     let mut inner = r.inset(10.0, 8.0);

@@ -63,7 +63,13 @@ pub enum Cmd {
     Look,
     Remove(u32),
     Clear,
-    Invoke { id: u32, aumid: String, arguments: String, activation: ActivationType, inputs: Vec<(String, String)> },
+    Invoke {
+        id: u32,
+        aumid: String,
+        arguments: String,
+        activation: ActivationType,
+        inputs: Vec<(String, String)>,
+    },
     /// The end of it. Without this it goes on, even when nobody can ask for anything any more.
     Stop,
 }

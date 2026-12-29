@@ -428,6 +428,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.jumps",
             "bar.badges",
             "bar.previews",
+            "bar.preview_order",
             "bar.peek",
             "switcher.place",
             "switcher.by_click",
@@ -456,6 +457,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.start_at",
             "search.start_size",
             "search.pinned",
+            "search.start_pins_expanded",
             "search.recent",
             "search.places",
             "search.all_apps",
@@ -954,6 +956,11 @@ fn apps(l: &mut List) {
     if cfg.bar.several != Several::Apart {
         let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
         l.pick(tr("Window previews"), tr("While pointing at an app"), which);
+        l.pick(
+            tr("Preview order"),
+            tr("How windows are ordered in previews"),
+            picks!(cfg.bar.preview_order, bar.preview_order; tr("Most recent") => PreviewOrder::Recent, tr("Order opened") => PreviewOrder::Opened),
+        );
     }
     l.toggle(tr("Peek at windows"), tr("Shows a window while pointing at its preview, and the desktop at its button"), cfg.bar.peek, |c| c.bar.peek ^= true);
     for id in &cfg.bar.hidden_apps {
@@ -1097,13 +1104,14 @@ fn search(l: &mut List) {
     l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
     l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
     if cfg.search.pinned {
+        l.toggle(tr("Expand pinned apps"), tr("Show all rows of pinned apps in Start"), cfg.search.start_pins_expanded, |c| c.search.start_pins_expanded ^= true);
         l.button(tr("Pins of the Windows menu"), tr("Adds them to those here, once. What is in a folder comes as single apps"), tr("Take over"), Act::TakePins);
     }
     l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
     l.toggle(tr("Folders beside the power button"), tr("Documents, downloads and pictures"), cfg.search.places, |c| c.search.places ^= true);
     l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
     if cfg.search.all_apps {
-        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List));
+        l.pick(tr("Arrange all apps"), "", picks!(cfg.search.apps_as, search.apps_as; tr("Grid") => AppsAs::Grid, tr("List") => AppsAs::List, tr("Categories") => AppsAs::Category));
         if cfg.search.apps_as == AppsAs::List {
             l.toggle(tr("Folders of the Windows menu"), tr("Apps that Windows keeps together stay together"), cfg.search.folders, |c| c.search.folders ^= true);
         }
@@ -1189,11 +1197,7 @@ fn keys(l: &mut List) {
         l.toggle(tr("Alt and the key above Tab"), tr("Goes through the windows of the app in front"), cfg.switcher.same_app, |c| c.switcher.same_app ^= true);
     }
     l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
-    let elevated_sub = if st.elevated_keys {
-        tr("Active: shortcuts and tray clicks work over administrator apps")
-    } else {
-        tr("Let shortcuts and tray clicks work over administrator apps")
-    };
+    let elevated_sub = if st.elevated_keys { tr("Active: shortcuts and tray clicks work over administrator apps") } else { tr("Let shortcuts and tray clicks work over administrator apps") };
     l.toggle(tr("Work in administrator apps"), elevated_sub, cfg.general.elevated_keys, |c| c.general.elevated_keys ^= true);
     if cfg.general.elevated_keys && !st.elevated_keys {
         l.button(tr("Enable elevated helper"), tr("Prompts for administrator permission once via Task Scheduler"), tr("Enable"), Act::ElevateKeys);
@@ -1298,11 +1302,7 @@ fn ai(l: &mut List) {
     l.toggle("Antigravity App", status(ag.app, !ag.cli), cfg.ai.antigravity_app, |c| c.ai.antigravity_app ^= true);
     l.toggle("Antigravity Desktop IDE", status(ag.ide, !ag.cli), cfg.ai.antigravity_ide, |c| c.ai.antigravity_ide ^= true);
     l.toggle("Antigravity (VS Code)", status(ag.vscode, !ag.cli), cfg.ai.antigravity_vscode, |c| c.ai.antigravity_vscode ^= true);
-    l.pick(
-        tr("Antigravity layout"),
-        "",
-        picks!(cfg.ai.antigravity_display, ai.antigravity_display; tr("Two cards") => AntigravityDisplay::Separate, tr("One card") => AntigravityDisplay::Combined),
-    );
+    l.pick(tr("Antigravity layout"), "", picks!(cfg.ai.antigravity_display, ai.antigravity_display; tr("Two cards") => AntigravityDisplay::Separate, tr("One card") => AntigravityDisplay::Combined));
     l.field(tr("Antigravity CLI or JSON"), tr("Optional custom path to agy.exe or exported quota JSON"), Field::AntigravityPath, "C:\\…\\agy.exe");
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };

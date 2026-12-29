@@ -406,8 +406,10 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     }
 }
 
+type HookState = (Machine, Option<Post<Key>>, Option<Post<u64>>);
+
 thread_local! {
-    static STATE: RefCell<(Machine, Option<Post<Key>>, Option<Post<u64>>)> = RefCell::new((Machine::default(), None, None));
+    static STATE: RefCell<HookState> = RefCell::new((Machine::default(), None, None));
 }
 
 const WM_SET_HOOKS: u32 = WM_APP + 10;

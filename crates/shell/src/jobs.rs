@@ -439,8 +439,17 @@ pub fn files(link: &Link, query: String, everything: bool) {
             }
             return;
         }
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
+        let mut hits = os::files::quick_local(&query, MAX);
+        let idx = os::files::search(&query, MAX).unwrap_or_default();
+        for h in idx {
+            if hits.len() >= MAX {
+                break;
+            }
+            if !hits.iter().any(|x| x.path.eq_ignore_ascii_case(&h.path)) {
+                hits.push(h);
+            }
+        }
+        if current() && !hits.is_empty() {
             link.send(Msg::Files(query.clone(), hits.clone()));
         }
         if hits.len() < MAX && current() {

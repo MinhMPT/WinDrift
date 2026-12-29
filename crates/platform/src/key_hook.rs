@@ -62,20 +62,7 @@ const FLAG2_LOCKS: u8 = 0x04;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MainToHelper {
-    SetFlags {
-        active: bool,
-        win_only: bool,
-        win: bool,
-        their_start: bool,
-        alt_tab: bool,
-        same_app: bool,
-        volume: bool,
-        clips: bool,
-        search: bool,
-        notes: bool,
-        locks: bool,
-        language: u8,
-    },
+    SetFlags { active: bool, win_only: bool, win: bool, their_start: bool, alt_tab: bool, same_app: bool, volume: bool, clips: bool, search: bool, notes: bool, locks: bool, language: u8 },
     RefreshHooks,
     FocusWindow(isize),
     ActivateWindow(isize),
@@ -312,7 +299,22 @@ impl HelperToMain {
 }
 
 fn needs_foreground(k: Key) -> bool {
-    matches!(k, Key::Win | Key::App(..) | Key::Quick | Key::Notifications | Key::Tray | Key::Search | Key::System | Key::Clips | Key::Sound | Key::Native(..) | Key::Switch(_) | Key::SwitchApp(_) | Key::SwitchDone)
+    matches!(
+        k,
+        Key::Win
+            | Key::App(..)
+            | Key::Quick
+            | Key::Notifications
+            | Key::Tray
+            | Key::Search
+            | Key::System
+            | Key::Clips
+            | Key::Sound
+            | Key::Native(..)
+            | Key::Switch(_)
+            | Key::SwitchApp(_)
+            | Key::SwitchDone
+    )
 }
 
 /// Stable per-data-dir pipe base name.

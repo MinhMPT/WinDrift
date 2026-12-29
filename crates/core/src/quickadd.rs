@@ -696,13 +696,7 @@ mod tests {
         assert_eq!(p("Dentist sat 3 pm"), Some(("Dentist".into(), t.add(2), Some(900))));
         assert_eq!(p("Dentist sat"), Some(("Dentist".into(), t.add(2), None)));
         // Also with the word that belongs to the time.
-        for (text, ahead, time) in [
-            ("Dentist wed at 3pm", 6, 900),
-            ("Dentist fri @ 3:30 pm", 1, 930),
-            ("Dentist mon at 9", 4, 540),
-            ("Dentist mon at 9 am", 4, 540),
-            ("Dentist fri at noon", 1, 720),
-        ] {
+        for (text, ahead, time) in [("Dentist wed at 3pm", 6, 900), ("Dentist fri @ 3:30 pm", 1, 930), ("Dentist mon at 9", 4, 540), ("Dentist mon at 9 am", 4, 540), ("Dentist fri at noon", 1, 720)] {
             assert_eq!(p(text), Some(("Dentist".into(), t.add(ahead), Some(time))), "{text}");
         }
         assert_eq!(p("They sat at 5 tables"), Some(("They sat at 5 tables".into(), t, None)));
@@ -953,15 +947,7 @@ mod tests {
         ] {
             assert_eq!(length(&some(), s).unwrap_or(0), v, "{s}");
         }
-        for (s, v) in [
-            ("timer .5h", 1800),
-            ("hẹn giờ 5 phút", 300),
-            ("hengio 10", 600),
-            ("hen gio 1 gio 30 phut", 5400),
-            ("timer 1:30:00", 5400),
-            ("timer", 0),
-            ("timers 10", 0),
-        ] {
+        for (s, v) in [("timer .5h", 1800), ("hẹn giờ 5 phút", 300), ("hengio 10", 600), ("hen gio 1 gio 30 phut", 5400), ("timer 1:30:00", 5400), ("timer", 0), ("timers 10", 0)] {
             assert_eq!(timer(s).unwrap_or(0), v, "{s}");
         }
     }

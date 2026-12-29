@@ -89,6 +89,10 @@ pub enum Menu {
     Uninstall(String),
     File(String),
     Bar,
+    /// Right-click menus for Status island icons.
+    StatusBattery,
+    StatusNetwork,
+    StatusClock,
     /// The tools of Windows, as under Win+X.
     System,
     Power,
@@ -162,12 +166,20 @@ impl Page {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
+    Notes,
     Stash,
     Downloads,
     Todo,
-    Notes,
     /// The words of the song.
     Lyrics,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CalLevel {
+    #[default]
+    Days,
+    Months,
+    Years,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -351,7 +363,11 @@ pub enum Act {
     DownloadDismiss(String),
     DownloadsClear,
     CopyCode,
+    MediaDismiss,
     Day(Date),
+    CalLevel(CalLevel),
+    CalPick(Date),
+    CalShift(i32),
     Forecast(usize),
     Month,
     EventDelete(usize),
@@ -359,6 +375,8 @@ pub enum Act {
     Submit(Field),
     Slide(Slide),
     Result(usize),
+    SearchTab(smooth_core::search::SearchTab),
+    StartPinsToggle,
     Session(Session),
     Wifi(bool),
     RefreshWifi,
@@ -776,9 +794,15 @@ pub struct State {
     pub tab: Tab,
     pub day: Date,
     pub month: bool,
+    pub cal_level: CalLevel,
+    /// Track fingerprint hidden via Home media card `×` button: `(app, title, artist)`.
+    pub media_dismissed: Option<(String, String, String)>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
+    pub search_tab: smooth_core::search::SearchTab,
+    /// First-seen order of window handles for `PreviewOrder::Opened`.
+    pub win_order: Vec<isize>,
     pub start_folder: Option<u32>,
     /// The folders that are open in the list of all apps.
     pub open_folders: std::collections::BTreeSet<String>,
@@ -979,9 +1003,13 @@ impl State {
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
+            cal_level: CalLevel::Days,
+            media_dismissed: None,
             drafts: Default::default(),
             field: None,
             results: vec![],
+            search_tab: smooth_core::search::SearchTab::All,
+            win_order: vec![],
             start_folder: None,
             open_folders: Default::default(),
             pin_drag: None,
@@ -1312,7 +1340,10 @@ impl State {
         }
     }
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
-        let all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && !self.away.contains(&w.hwnd)).collect();
+        let mut all: Vec<_> = self.wins.iter().filter(|w| self.owner.get(&w.hwnd).is_some_and(|o| o == id) && !self.away.contains(&w.hwnd)).collect();
+        if self.cfg.bar.preview_order == smooth_core::config::PreviewOrder::Opened && !self.win_order.is_empty() {
+            all.sort_by_key(|w| self.win_order.iter().position(|h| *h == w.hwnd).unwrap_or(usize::MAX));
+        }
         let own: Vec<_> = all.iter().copied().filter(|w| self.belongs(w, monitor)).collect();
         if own.is_empty() || !self.own_only(monitor) {
             all
@@ -1326,7 +1357,10 @@ impl State {
     }
     /// The music, if the pill is to show it.
     pub fn music(&self) -> Option<&os::media::Track> {
-        self.track.as_ref().filter(|t| self.heard(t))
+        self.track.as_ref().filter(|t| self.heard(t) && !self.is_media_dismissed(t))
+    }
+    pub fn is_media_dismissed(&self, t: &os::media::Track) -> bool {
+        self.media_dismissed.as_ref().is_some_and(|(a, ti, ar)| *a == t.app && *ti == t.title && *ar == t.artist)
     }
     fn heard(&self, t: &os::media::Track) -> bool {
         self.cfg.pill.music && !self.cfg.pill.quiet.contains(&t.app)
@@ -1373,11 +1407,13 @@ impl State {
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        let toast = self
-            .toast
-            .as_ref()
-            .filter(|t| (t.until > now || t.note.scenario.is_persistent()) && self.tells(monitor) && self.cfg.alerts.card == Corner::Off)
-            .map(|t| if t.note.scenario.is_persistent() { now + Duration::from_secs(3600) } else { t.until });
+        let toast = self.toast.as_ref().filter(|t| (t.until > now || t.note.scenario.is_persistent()) && self.tells(monitor) && self.cfg.alerts.card == Corner::Off).map(|t| {
+            if t.note.scenario.is_persistent() {
+                now + Duration::from_secs(3600)
+            } else {
+                t.until
+            }
+        });
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         let (dl_active, dl_done) = self.pill_downloads();
         let has_dl = !dl_active.is_empty() || !dl_done.is_empty();
@@ -1707,8 +1743,7 @@ pub mod tests {
     #[test]
     fn a_stale_notification_click_cannot_open_a_different_toast() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note =
-            |id| os::notify::Note {
+        let note = |id| os::notify::Note {
             id,
             app: String::new(),
             aumid: String::new(),

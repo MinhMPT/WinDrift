@@ -167,8 +167,12 @@ impl Calendar {
 }
 choice!(Units { Celsius, Fahrenheit });
 choice!(
-    /// How Start shows all apps: as tiles, or as a list under letters.
-    AppsAs { Grid, List }
+    /// How Start shows all apps: as tiles, as a list under letters, or grouped by category.
+    AppsAs { Grid, List, Category }
+);
+choice!(
+    /// Order of windows shown inside hover previews.
+    PreviewOrder { Recent, Opened }
 );
 choice!(
     /// Where Start opens: out of the pill, in the middle of the screen, or at its button.
@@ -528,6 +532,8 @@ pub struct Bar {
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
     pub previews: Previews,
+    /// Order of windows shown inside hover previews.
+    pub preview_order: PreviewOrder,
     /// Show a window whole while pointing at its preview.
     pub peek: bool,
     pub meters: Meters,
@@ -991,6 +997,8 @@ pub struct SearchCfg {
     pub start_at: StartAt,
     pub start_size: StartSize,
     pub pinned: bool,
+    /// Whether Start shows more than two rows of pinned apps.
+    pub start_pins_expanded: bool,
     pub recent: bool,
     /// Buttons for the user's own folders at the bottom of Start.
     pub places: bool,
@@ -1185,6 +1193,7 @@ impl Default for Bar {
             jumps: true,
             badges: true,
             previews: Previews::Always,
+            preview_order: PreviewOrder::Recent,
             peek: false,
             meters: Meters::Full,
             disk: DiskShows::Free,
@@ -1277,6 +1286,7 @@ impl Default for SearchCfg {
             start_at: StartAt::Pill,
             start_size: StartSize::Normal,
             pinned: true,
+            start_pins_expanded: false,
             recent: true,
             places: false,
             all_apps: true,

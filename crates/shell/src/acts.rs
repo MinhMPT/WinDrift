@@ -315,6 +315,9 @@ impl App {
             Act::CloseWindow(h) => self.close_window(h),
 
             Act::Media(c) => {
+                if matches!(c, media::Cmd::Source(_)) {
+                    self.st.media_dismissed = None;
+                }
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
                     if let Some(t) = &mut self.st.track {
@@ -505,8 +508,33 @@ impl App {
                 }
             }
 
+            Act::MediaDismiss => {
+                if let Some(t) = &self.st.track {
+                    self.st.media_dismissed = Some((t.app.clone(), t.title.clone(), t.artist.clone()));
+                    self.dirty |= topic::MEDIA | topic::VIEW;
+                }
+            }
             Act::Day(d) => {
                 self.st.day = d;
+                self.st.cal_level = CalLevel::Days;
+                self.dirty |= topic::VIEW;
+            }
+            Act::CalLevel(l) => {
+                self.st.cal_level = l;
+                self.dirty |= topic::VIEW;
+            }
+            Act::CalPick(d) => {
+                self.st.day = d;
+                self.st.cal_level = match self.st.cal_level {
+                    CalLevel::Years => CalLevel::Months,
+                    CalLevel::Months => CalLevel::Days,
+                    CalLevel::Days => CalLevel::Days,
+                };
+                self.dirty |= topic::VIEW;
+            }
+            Act::CalShift(n) => {
+                let d = self.st.day;
+                self.st.day = smooth_core::date::Date::new(d.y + n, d.m, d.d.min(28));
                 self.dirty |= topic::VIEW;
             }
             Act::Forecast(n) => {
@@ -527,6 +555,16 @@ impl App {
             }
             Act::Field(f) => self.set_field(Some(f)),
             Act::Submit(f) => self.submit(f),
+            Act::SearchTab(tab) => {
+                self.st.search_tab = tab;
+                self.st.selected = 0;
+                let q = self.st.draft(Field::Search).to_string();
+                self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
+                self.dirty |= topic::SEARCH;
+            }
+            Act::StartPinsToggle => {
+                self.set(|c| c.search.start_pins_expanded ^= true);
+            }
             Act::Result(i) => {
                 if let Some(h) = self.st.results.get(i).cloned() {
                     self.chose(&h);

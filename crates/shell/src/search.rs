@@ -57,6 +57,21 @@ const PAGES: &[(&str, &str, &str, char)] = &[
     ("Network connections", "", "shell:::{7007ACC7-3202-11D1-AAD2-00805FC1270E}", g::NETWORK),
     ("Power options", "power plan", "shell:::{025A5937-A6BE-4686-A844-36FE4BEC8B6D}", g::BOLT),
     ("Credential Manager", "saved passwords", "shell:::{1206F5F1-0569-412C-8FEC-3204630DFB70}", g::KEY),
+    ("System Properties", "sysdm, computer name, domain", "sysdm.cpl", g::SETTINGS),
+    ("Programs and Features", "appwiz, uninstall, control panel programs", "appwiz.cpl", g::APPS),
+    ("Firewall", "wf, windows defender firewall, security", "wf.msc", g::SHIELD),
+    ("Group Policy", "gpedit, local group policy", "gpedit.msc", g::SHIELD),
+    ("Resource Monitor", "resmon, cpu network disk memory monitor", "resmon.exe", g::SPEED),
+    ("Performance Monitor", "perfmon, telemetry, counters", "perfmon.exe", g::SPEED),
+    ("System Configuration", "msconfig, boot, startup services", "msconfig.exe", g::SETTINGS),
+    ("System Information", "msinfo32, hardware bios motherboard", "msinfo32.exe", g::INFO),
+    ("DirectX Diagnostic", "dxdiag, gpu graphics sound", "dxdiag.exe", g::CPU),
+    ("Disk Cleanup", "cleanmgr, free space temp files", "cleanmgr.exe", g::DISK),
+    ("Registry Editor", "regedit, registry", "regedit.exe", g::KEY),
+    ("PowerShell", "pwsh, shell terminal", "powershell.exe", g::CODE),
+    ("Command Prompt", "cmd, console dos terminal", "cmd.exe", g::CODE),
+    ("Windows Security", "defender, antivirus virus threat protection", "windowsdefender:", g::SHIELD),
+    ("Settings", "cai dat, thiet lap, windows settings", "ms-settings:", g::SETTINGS),
 ];
 
 /// One of them by its name, if this Windows has it.
@@ -161,6 +176,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     if let Some((name, url)) = search::shortcut(q) {
         v.push(hit(&pair(name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
     }
+    if let Some(p) = search::expand_env_path(q) {
+        let icon = IconRef::File(p.clone());
+        let label = std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone());
+        let mut h = hit(&label, &p, icon, tr("Folder"), Act::Url(p.clone()), 960);
+        h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone())), (g::COPY, tr("Copy the path"), Act::Copy(p))];
+        v.push(h);
+    } else if search::is_windows_uri(q) {
+        v.push(hit(q, tr("Windows settings"), IconRef::Glyph(g::SETTINGS), tr("Settings"), Act::Url(q.to_string()), 960));
+    }
     let other = search::other_layout(q);
     // Typed in the other layout by mistake. What was typed right comes first.
     let mistaken = |name: &str| other.as_deref().filter(|o| o.is_ascii() || !name.is_ascii()).and_then(|o| search::score_exact(o, name)).map(|s| s - 90);
@@ -221,7 +245,8 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             continue;
         }
         let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
-        v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s - 45 + habit(url)));
+        let boost = if *url == "ms-settings:" { 40 } else { -45 };
+        v.push(hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to), s + boost + habit(url)));
     }
     for w in &st.wins {
         if q.chars().count() >= 3 {
@@ -236,8 +261,21 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     }
     let (name, url) = st.cfg.search.web(q);
     v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
+    if st.search_tab != search::SearchTab::All {
+        v.retain(|h| in_tab(st.search_tab, h));
+    }
     sort(&mut v);
     v
+}
+fn in_tab(tab: search::SearchTab, h: &Hit) -> bool {
+    use search::SearchTab;
+    match tab {
+        SearchTab::All => true,
+        SearchTab::Settings => h.kind == tr("Settings") || h.kind == tr("Command"),
+        SearchTab::Apps => h.kind == tr("App") || h.kind == tr("Game") || h.kind == tr("Open window"),
+        SearchTab::Documents => h.kind == tr("File") || h.kind == tr("Folder") || matches!(h.icon, IconRef::File(_)),
+        SearchTab::Web => h.kind == tr("Web"),
+    }
 }
 /// The name a result is remembered by when it is chosen: apps, tools and pages of the settings. What is typed to find
 /// anything else, the web above all, is nobody's business and is not written down.
@@ -254,8 +292,13 @@ pub fn sort(v: &mut [Hit]) {
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
-    if !v.is_empty() {
-        v.extend(previous.iter().filter(|h| matches!(h.icon, IconRef::File(_))).cloned());
+    if !query.trim().is_empty() {
+        let files: Vec<Hit> = previous.iter().filter(|h| matches!(h.icon, IconRef::File(_)) && in_tab(st.search_tab, h)).cloned().collect();
+        for f in files {
+            if !v.iter().any(|x| x.title == f.title && x.sub == f.sub) {
+                v.push(f);
+            }
+        }
         sort(&mut v);
     }
     v

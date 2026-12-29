@@ -1,5 +1,38 @@
 //! Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
 
+/// Filter tabs shown at the top of Start search (Windows 11 Search style).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SearchTab {
+    #[default]
+    All,
+    Settings,
+    Apps,
+    Documents,
+    Web,
+}
+
+impl SearchTab {
+    pub const ALL: [SearchTab; 5] = [Self::All, Self::Settings, Self::Apps, Self::Documents, Self::Web];
+    pub fn step(self, dir: isize) -> Self {
+        let i = Self::ALL.iter().position(|&t| t == self).unwrap_or(0) as isize;
+        let next = (i + dir).rem_euclid(Self::ALL.len() as isize) as usize;
+        Self::ALL[next]
+    }
+}
+
+/// Visual result grouping in Start search.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SearchGroup {
+    BestMatch,
+    Apps,
+    Documents,
+    Folders,
+    Settings,
+    Commands,
+    Windows,
+    Web,
+}
+
 pub fn fold(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
@@ -236,6 +269,64 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
 fn wikipedia(code: &str, what: &str) -> String {
     let language = code.split('-').next().unwrap_or(code);
     format!("https://{language}.wikipedia.org/w/index.php?search={}", encode(what))
+}
+
+/// Score a file or folder hit with exact-stem boost and mild recency weighting.
+pub fn score_file(query: &str, name: &str, is_folder: bool, modified: Option<i64>, now: i64) -> Option<i32> {
+    let stem = if is_folder { name } else { name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map_or(name, |(s, _)| s) };
+    let mut best = score(query, name).into_iter().chain(score(query, stem)).max()?;
+    let q_norm: String = query.split_whitespace().map(plain).collect::<Vec<_>>().join(" ");
+    let stem_norm = plain(stem);
+    if !q_norm.is_empty() && stem_norm == q_norm {
+        best += 120;
+    }
+    if let Some(m) = modified.filter(|&m| m > 0 && now >= m) {
+        let age_days = (now - m) / 86_400;
+        if age_days <= 7 {
+            best += 40;
+        } else if age_days <= 30 {
+            best += 20;
+        }
+    }
+    if is_folder {
+        best += 5;
+    }
+    Some((best / 2).max(50))
+}
+
+/// Expand Windows `%VAR%` prefixes and detect direct filesystem paths (`C:\...`, `\\server\...`).
+pub fn expand_env_path(q: &str) -> Option<String> {
+    let q = q.trim().trim_matches('"');
+    if q.is_empty() {
+        return None;
+    }
+    let bytes = q.as_bytes();
+    let is_drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/');
+    if is_drive || q.starts_with(r"\\") {
+        return Some(q.replace('/', "\\"));
+    }
+    if let Some(rest) = q.strip_prefix('%') {
+        let end = rest.find('%')?;
+        let var = &rest[..end];
+        let tail = &rest[end + 1..];
+        let allowed = ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "WINDIR", "SYSTEMROOT", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA"];
+        if allowed.iter().any(|v| v.eq_ignore_ascii_case(var)) {
+            if let Ok(val) = std::env::var(var) {
+                return Some(format!("{val}{tail}").replace('/', "\\"));
+            }
+        }
+    }
+    None
+}
+
+/// Whether `q` is a Windows Settings / shell / Defender URI.
+pub fn is_windows_uri(q: &str) -> bool {
+    let q = q.trim();
+    if q.contains(char::is_whitespace) {
+        return false;
+    }
+    let low = q.to_ascii_lowercase();
+    low == "windowsdefender:" || ["ms-settings:", "shell:", "windowsdefender:"].iter().any(|p| low.starts_with(p) && low.len() > p.len())
 }
 
 pub fn encode(s: &str) -> String {

@@ -252,11 +252,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
                 if let Some(d) = active.first() {
                     (pair(tr("Downloads"), &d.name), Act::Toggle(What::Downloads))
                 } else if done.len() == 1 {
-                    let act = if smooth_core::downloads::starts_something(&done[0].name) {
-                        Act::Reveal(done[0].path.clone())
-                    } else {
-                        Act::Url(done[0].path.clone())
-                    };
+                    let act = if smooth_core::downloads::starts_something(&done[0].name) { Act::Reveal(done[0].path.clone()) } else { Act::Url(done[0].path.clone()) };
                     (pair(tr("Download complete"), &done[0].name), act)
                 } else {
                     (tr("Downloads").into(), Act::Toggle(What::Downloads))
@@ -646,7 +642,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(6.0);
-            let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+            let chunk_alt = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, alt: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
                 let side = if f.down { 7.0 } else { 9.0 };
@@ -656,10 +652,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let r = f.since(from, 4.0);
                 if let Some(ui) = &mut f.ui {
                     let s = ui.spot(r, label, 16.0, act);
-                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.alt = alt;
                     s.detail = detail;
                     s.tip = tip;
                 }
+            };
+            let chunk = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
+                chunk_alt(f, label, detail, tip, act, Act::Open(What::Menu(Menu::Bar)), draw);
             };
             if let Some(w) = st.weather.as_ref().filter(|_| st.cfg.status.shows(Symbol::Weather)) {
                 chunk(f, tr("Weather"), degrees(st, w.temp), None, Act::Toggle(What::Weather), &mut |f| {
@@ -692,7 +691,14 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let shown = symbols(st);
             if !shown.is_empty() {
                 let words = status(st);
-                chunk(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
+                let alt = if shown.contains(&Symbol::Battery) {
+                    Act::Open(What::Menu(Menu::StatusBattery))
+                } else if shown.contains(&Symbol::Network) {
+                    Act::Open(What::Menu(Menu::StatusNetwork))
+                } else {
+                    Act::Open(What::Menu(Menu::Bar))
+                };
+                chunk_alt(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), alt, &mut |f| {
                     for (n, s) in shown.iter().enumerate() {
                         if n > 0 {
                             f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
@@ -732,27 +738,35 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             }
             let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
             let (name, opens) = if st.cfg.status.calendar { ("Calendar", What::Calendar) } else { ("Home", What::Home) };
-            chunk(f, tr(name), format!("{long}{}{}", comma(), st.clock(minutes(st.now))), Some(smooth_core::i18n::capital(&long)), Act::Toggle(opens), &mut |f| {
-                let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
-                if f.down {
-                    return lines(f, if clock { &time } else { "" }, &date);
-                }
-                if !clock {
-                    return f.text(&date, 13.0, 400, c.dim);
-                }
-                if st.cfg.status.two_lines && !date.is_empty() {
-                    let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
-                    return f.add(w, |ui, r| {
-                        ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
-                        ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
-                    });
-                }
-                if !date.is_empty() {
-                    f.text(&date, 13.0, 400, c.dim);
-                    f.gap(7.0);
-                }
-                f.sized(&time, &like, 13.5, 600, c.text);
-            });
+            chunk_alt(
+                f,
+                tr(name),
+                format!("{long}{}{}", comma(), st.clock(minutes(st.now))),
+                Some(smooth_core::i18n::capital(&long)),
+                Act::Toggle(opens),
+                Act::Open(What::Menu(Menu::StatusClock)),
+                &mut |f| {
+                    let (time, like) = (st.bar_clock(st.now), st.bar_clock(20 * 3600));
+                    if f.down {
+                        return lines(f, if clock { &time } else { "" }, &date);
+                    }
+                    if !clock {
+                        return f.text(&date, 13.0, 400, c.dim);
+                    }
+                    if st.cfg.status.two_lines && !date.is_empty() {
+                        let w = f.wide(&date, 11.0, 400).max(f.wide(&time, 12.5, 600)).max(f.wide(&like, 12.5, 600)).ceil() + 1.0;
+                        return f.add(w, |ui, r| {
+                            ui.center(&time, rect(r.x, r.cy() - 16.0, r.w, 17.0), 12.5, 600, c.text);
+                            ui.center(&date, rect(r.x, r.cy() + 1.0, r.w, 14.0), 11.0, 400, c.dim);
+                        });
+                    }
+                    if !date.is_empty() {
+                        f.text(&date, 13.0, 400, c.dim);
+                        f.gap(7.0);
+                    }
+                    f.sized(&time, &like, 13.5, 600, c.text);
+                },
+            );
             f.gap(6.0);
             return;
         }
@@ -1427,21 +1441,16 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                     });
                     f.gap(6.0);
                 } else {
-                    let mut shown = 0;
-                    for (idx, act) in n.actions.iter().enumerate() {
-                        if shown >= 2 {
-                            break;
-                        }
+                    for (idx, act) in n.actions.iter().enumerate().take(2) {
                         let label = if !act.content.trim().is_empty() { act.content.trim() } else { tr("Dismiss") };
                         let bw = (f.sh.measure(label, 12.0, 600, None).0 + 18.0).clamp(48.0, 100.0).ceil();
-                        let kind = if shown == 0 && n.scenario.is_persistent() { Kind::Primary } else { Kind::Normal };
+                        let kind = if idx == 0 && n.scenario.is_persistent() { Kind::Primary } else { Kind::Normal };
                         let id = n.id;
                         let lbl = label.to_string();
                         f.add(bw, |ui, r| {
                             ui.button(r.center(bw, 28.0), None, &lbl, kind, Act::NoteAction(id, idx));
                         });
                         f.gap(6.0);
-                        shown += 1;
                     }
                 }
             }
@@ -1509,10 +1518,10 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 f.gap(8.0);
                 let title = if done.len() > 1 { format!("{} (+{})", tr("Download complete"), done.len() - 1) } else { d.name.clone() };
                 let sub = if done.len() > 1 { tr("Click to open Downloads") } else { tr("Download complete") };
-                let w = f.sh.measure(&title, 13.0, 600, None).0.max(f.sh.measure(&sub, 11.5, 400, None).0).clamp(80.0, 220.0).ceil() + 2.0;
+                let w = f.sh.measure(&title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).clamp(80.0, 220.0).ceil() + 2.0;
                 f.add(w, |ui, r| {
                     ui.text(&title, rect(r.x, 7.0, r.w, 17.0), 13.0, 600, c.text);
-                    ui.text(&sub, rect(r.x, 24.0, r.w, 16.0), 11.5, 400, c.good);
+                    ui.text(sub, rect(r.x, 24.0, r.w, 16.0), 11.5, 400, c.good);
                 });
                 f.gap(14.0);
             }

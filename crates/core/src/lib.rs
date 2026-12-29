@@ -36,6 +36,7 @@ pub mod removal;
 pub mod search;
 pub mod secrets;
 pub mod start;
+pub mod start_cat;
 pub mod stash;
 pub mod stats;
 pub mod store;

@@ -21,7 +21,7 @@ const EVENTS: usize = 4;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.downloads, Tab::Downloads), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.notifications, Tab::Notes), (h.stash, Tab::Stash), (h.downloads, Tab::Downloads), (h.todo, Tab::Todo)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 fn has_lyrics(st: &State) -> bool {
     st.cfg.pill.lyrics && st.music().is_some()
@@ -75,7 +75,7 @@ impl Parts {
 /// list gets shorter. What is above the calendar leaves only for the whole month, and is back when that is closed.
 fn parts(st: &State, ctx: Ctx) -> Parts {
     let (h, room) = (&st.cfg.home, crate::layout::room(st, ctx));
-    let mut p = Parts { media: h.media && st.track.is_some(), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
+    let mut p = Parts { media: h.media && st.track.as_ref().is_some_and(|t| !st.is_media_dismissed(t)), timer: h.timer, list: tab(st).map(|_| SHORT), events: 1 };
     if h.calendar && st.month {
         // As for the longest month, so that nothing comes and goes from one to the next.
         let leaving: [fn(&mut Parts); 3] = [|p| p.list = None, |p| p.timer = false, |p| p.media = false];
@@ -292,6 +292,8 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    let close_b = top.cut_right(30.0);
+    ui.icon_button(rect(close_b.x, close_b.y - 3.0, 28.0, 28.0), g::CLOSE, tr("Hide player"), Act::MediaDismiss);
     if t.sources > 1 {
         use smooth_platform::media::Cmd;
         // With a dot for each, one goes straight to the right one. A long row of them says nothing.
@@ -791,78 +793,151 @@ fn calendar(ui: &mut Ui, mut a: Rect, events: usize, fixed: Option<usize>) {
     let (st, c) = (ui.st, ui.c);
     let (whole, weeks) = (fixed.is_some() || st.month, fixed.unwrap_or_else(|| weeks(st)));
     let today = st.today();
+    let level = st.cal_level;
     ui.out.leaves = Some(rect(a.x, a.y, a.w, 34.0 + 22.0 + weeks as f32 * 40.0));
     let mut head = a.cut_top(34.0);
-    let step = |n: i64| Act::Day(st.leaf(n, whole));
-    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
-    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
-    if st.day != today {
+    let step_act = |n: i64| -> Act {
+        match level {
+            CalLevel::Days => Act::Day(st.leaf(n, whole)),
+            CalLevel::Months => Act::CalShift(n as i32),
+            CalLevel::Years => Act::CalShift((n * 12) as i32),
+        }
+    };
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step_act(1));
+    ui.icon_button(head.cut_right(30.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step_act(-1));
+    if st.day != today || level != CalLevel::Days {
         ui.button(head.cut_right(68.0).inset(2.0, 3.0), None, tr("Today"), Kind::Normal, Act::Day(today));
     }
-    let title = st.month_year(st.day);
-    let w = ui.p.measure(&title, 14.0, 600) + 34.0;
-    let mut t = head.cut_left(w);
-    if fixed.is_none() {
-        ui.spot(t.inset(-4.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
-        ui.p.icon(if st.month { g::UP } else { g::DOWN }, t.cut_right(20.0), 10.0, c.dim);
-        head.cut_left(8.0);
-    }
+    let y_base = st.day.y - st.day.y.rem_euclid(12);
+    let title = match level {
+        CalLevel::Days => st.month_year(st.day),
+        CalLevel::Months => st.day.y.to_string(),
+        CalLevel::Years => format!("{y_base} – {}", y_base + 11),
+    };
+    let next_level = match level {
+        CalLevel::Days => CalLevel::Months,
+        CalLevel::Months => CalLevel::Years,
+        CalLevel::Years => CalLevel::Days,
+    };
+    let w = ui.p.measure(&title, 14.0, 600) + 14.0;
+    let t = head.cut_left(w);
+    ui.spot(t.inset(-4.0, 3.0), &title, 9.0, Act::CalLevel(next_level));
     ui.text(&title, t, 14.0, 600, c.text);
+    if fixed.is_none() && level == CalLevel::Days {
+        head.cut_left(2.0);
+        let tog = head.cut_left(26.0).center(24.0, 24.0);
+        ui.icon_button(tog, if st.month { g::UP } else { g::DOWN }, tr("Whole month"), Act::Month).role = Role::Toggle(st.month);
+    }
+    head.cut_left(6.0);
     // What the chosen day is called in the second calendar, if that fits.
-    if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
-        ui.text(&d.full, head, 12.0, 400, c.faint);
+    if level == CalLevel::Days {
+        if let Some(d) = st.second(st.day).filter(|d| ui.p.measure(&d.full, 12.0, 400) <= head.w) {
+            ui.text(&d.full, head, 12.0, 400, c.faint);
+        }
     }
 
-    let (from, len) = st.month_of(st.day);
-    let first = if whole { from } else { st.day }.week_start(st.first_day());
-    let names = a.cut_top(22.0).columns(7, 4.0);
-    for (i, r) in names.into_iter().enumerate() {
-        ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
-    }
-    for week in 0..weeks {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
-            let d = first.add((week * 7 + i) as i64);
-            let on = d == st.day;
-            let q = r.center(36.0, 36.0);
-            if on {
-                ui.p.fill(q, 12.0, c.accent);
-            } else if d == today {
-                ui.p.stroke(q, 12.0, 1.5, c.accent);
+    let grid_h = 22.0 + weeks as f32 * 40.0;
+    match level {
+        CalLevel::Months => {
+            let mut g_area = a.cut_top(grid_h);
+            let rh = g_area.h / 3.0;
+            for row in 0..3 {
+                for (col, r) in g_area.cut_top(rh).columns(4, 6.0).into_iter().enumerate() {
+                    let m = (row * 4 + col + 1) as u8;
+                    let d = smooth_core::date::Date::new(st.day.y, m, 1);
+                    let on = m == st.day.m;
+                    let is_cur = st.day.y == today.y && m == today.m;
+                    let q = r.inset(2.0, 4.0);
+                    if on {
+                        ui.p.fill(q, 10.0, c.accent);
+                    } else if is_cur {
+                        ui.p.stroke(q, 10.0, 1.5, c.accent);
+                    } else {
+                        ui.p.fill(q, 10.0, c.card);
+                    }
+                    let label = st.month_year(d).split_whitespace().next().unwrap_or("").to_string();
+                    let label = if label.is_empty() { m.to_string() } else { label };
+                    ui.center(&label, q, 13.0, 600, if on { c.on_accent } else { c.text });
+                    ui.spot(q, &label, 10.0, Act::CalPick(d)).role = Role::Radio(on);
+                }
             }
-            let col = if on {
-                c.on_accent
-            } else if whole && !(0..len).contains(&(d.days() - from.days())) {
-                c.faint
-            } else {
-                c.text
-            };
-            let mut number = rect(q.x, q.y - 1.0, q.w, q.h - 4.0);
-            let mut dots = q.bottom() - 6.5;
-            let mut detail = String::new();
-            // The day of the second calendar goes between the two, so that the month needs no more room.
-            if let Some(o) = st.second(d) {
-                number.y -= 4.5;
-                dots += 2.5;
-                let color = if on || col == c.faint {
-                    col
-                } else if o.marked(st.cfg.general.second_calendar) {
-                    c.accent
-                } else {
-                    c.dim
-                };
-                // The first of a month says which one it is.
-                let short = if o.first() && ui.p.measure(&o.title, 9.0, 400) <= r.w { &o.title } else { &o.number };
-                ui.center(short, rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, color);
-                detail = o.full.clone();
+        }
+        CalLevel::Years => {
+            let mut g_area = a.cut_top(grid_h);
+            let rh = g_area.h / 3.0;
+            for row in 0..3 {
+                for (col, r) in g_area.cut_top(rh).columns(4, 6.0).into_iter().enumerate() {
+                    let y = y_base + (row * 4 + col) as i32;
+                    let d = smooth_core::date::Date::new(y, st.day.m, 1);
+                    let on = y == st.day.y;
+                    let is_cur = y == today.y;
+                    let q = r.inset(2.0, 4.0);
+                    if on {
+                        ui.p.fill(q, 10.0, c.accent);
+                    } else if is_cur {
+                        ui.p.stroke(q, 10.0, 1.5, c.accent);
+                    } else {
+                        ui.p.fill(q, 10.0, c.card);
+                    }
+                    let label = y.to_string();
+                    ui.center(&label, q, 13.0, 600, if on { c.on_accent } else { c.text });
+                    ui.spot(q, &label, 10.0, Act::CalPick(d)).role = Role::Radio(on);
+                }
             }
-            ui.center(&st.day_number(d), number, 13.5, 600, col);
-            let n = st.count(d, 3);
-            for k in 0..n {
-                ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, dots, 1.7, if on { c.on_accent } else { c.accent });
+        }
+        CalLevel::Days => {
+            let (from, len) = st.month_of(st.day);
+            let first = if whole { from } else { st.day }.week_start(st.first_day());
+            let names = a.cut_top(22.0).columns(7, 4.0);
+            for (i, r) in names.into_iter().enumerate() {
+                ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
             }
-            let spot = ui.spot(q, &st.long_date(d), 12.0, Act::Day(d));
-            spot.role = Role::Radio(on);
-            spot.detail = detail;
+            for week in 0..weeks {
+                for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+                    let d = first.add((week * 7 + i) as i64);
+                    let on = d == st.day;
+                    let q = r.center(36.0, 36.0);
+                    if on {
+                        ui.p.fill(q, 12.0, c.accent);
+                    } else if d == today {
+                        ui.p.stroke(q, 12.0, 1.5, c.accent);
+                    }
+                    let col = if on {
+                        c.on_accent
+                    } else if whole && !(0..len).contains(&(d.days() - from.days())) {
+                        c.faint
+                    } else {
+                        c.text
+                    };
+                    let mut number = rect(q.x, q.y - 1.0, q.w, q.h - 4.0);
+                    let mut dots = q.bottom() - 6.5;
+                    let mut detail = String::new();
+                    // The day of the second calendar goes between the two, so that the month needs no more room.
+                    if let Some(o) = st.second(d) {
+                        number.y -= 4.5;
+                        dots += 2.5;
+                        let color = if on || col == c.faint {
+                            col
+                        } else if o.marked(st.cfg.general.second_calendar) {
+                            c.accent
+                        } else {
+                            c.dim
+                        };
+                        // The first of a month says which one it is.
+                        let short = if o.first() && ui.p.measure(&o.title, 9.0, 400) <= r.w { &o.title } else { &o.number };
+                        ui.center(short, rect(r.x, q.y + 18.0, r.w, 12.0), 9.0, 400, color);
+                        detail = o.full.clone();
+                    }
+                    ui.center(&st.day_number(d), number, 13.5, 600, col);
+                    let n = st.count(d, 3);
+                    for k in 0..n {
+                        ui.p.circle(q.cx() + (k as f32 - (n as f32 - 1.0) / 2.0) * 5.0, dots, 1.7, if on { c.on_accent } else { c.accent });
+                    }
+                    let spot = ui.spot(q, &st.long_date(d), 12.0, Act::Day(d));
+                    spot.role = Role::Radio(on);
+                    spot.detail = detail;
+                }
+            }
         }
     }
     a.cut_top(8.0);

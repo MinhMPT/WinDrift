@@ -1552,6 +1552,18 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            VK_TAB if searching && !menu => {
+                let next = self.st.search_tab.step(if shift { -1 } else { 1 });
+                self.st.search_tab = next;
+                self.st.selected = 0;
+                let q = self.st.draft(Field::Search).to_string();
+                self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
+                if matches!(next, smooth_core::search::SearchTab::All | smooth_core::search::SearchTab::Documents) && !q.trim().is_empty() {
+                    crate::jobs::files(&self.link, q, self.st.cfg.search.everything);
+                }
+                self.dirty |= topic::SEARCH;
+                return;
+            }
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_LEFT | VK_RIGHT if searching && !menu && !ctrl && !shift && self.search_side(k) => return,
             // The letters stand in rows, other menus are read down.

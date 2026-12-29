@@ -178,6 +178,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
+                i(if st.cfg.bar.locked { g::CHECK } else { g::LOCK }, tr("Lock dock layout"), Act::Set(std::rc::Rc::new(|c| c.bar.locked ^= true))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -186,6 +187,31 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
+        Menu::StatusBattery => vec![
+            i(g::BOLT, tr("Power and battery settings"), Act::Url("ms-settings:powersleep".into())),
+            i(g::LEAF, tr("Battery saver"), Act::Url("ms-settings:batterysaver".into())),
+            None,
+            i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+        ],
+        Menu::StatusNetwork => {
+            let specific = if st.net.wifi.is_some() {
+                i(g::WIFI[4], tr("Wi-Fi settings"), Act::Url("ms-settings:network-wifi".into()))
+            } else {
+                i(g::ETHERNET, tr("Ethernet settings"), Act::Url("ms-settings:network-ethernet".into()))
+            };
+            vec![
+                i(g::NETWORK, tr("Network and internet settings"), Act::Url("ms-settings:network-status".into())),
+                specific,
+                None,
+                i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+            ]
+        }
+        Menu::StatusClock => vec![
+            i(g::CLOCK, tr("Adjust date and time"), Act::Url("ms-settings:dateandtime".into())),
+            i(g::GLOBE, tr("Language and region"), Act::Url("ms-settings:regionformatting".into())),
+            None,
+            i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
+        ],
         Menu::Language => {
             let now = st.cfg.general.language.as_str();
             let line = |code: &str, label: &str| {
