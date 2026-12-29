@@ -4,30 +4,44 @@ What is under a version here becomes the text of its release, and what the progr
 
 ## 0.7.0
 
-WinDrift 0.7.0 is a full overhaul built directly on upstream **Smooth v0.7.1** (`0b93af7`), combining all Smooth 0.7.0 + 0.7.1 improvements with WinDrift's signature features.
+> **A major milestone release.** WinDrift 0.7.0 is a full overhaul built directly on upstream **Smooth v0.7.1** (`0b93af7`), combining every Smooth 0.7.0 and 0.7.1 advancement with WinDrift's signature Windows 11 experience, productivity tools, and system-level polish.
 
-### WinDrift features preserved & upgraded
+### Highlights
 
-- **Start menu & Search**: 8-category app grouping (`AppsAs::Category`), persistent pinned apps expand/collapse, 5 search filter tabs (`All / Settings / Apps / Documents / Web`, cycled with `Tab`), 65+ Windows Settings / Control Panel (`.cpl`) / MMC (`.msc`) entries with English & accentless Vietnamese keywords, `%VAR%` / direct path & Windows URI launching, and a 30s cached local folder scan alongside Windows Search & Everything.
-- **Notifications**: Interactive `<input>` text/selection replies & `<action>` buttons, floating `What::NoteReply` panel, compact Pill action buttons, persistent `incomingCall`/`alarm`/`reminder` scenarios, `IQuietHoursSettings` Do Not Disturb mode (`alerts.only_windrift`, safely restored via `quiet.txt` on exit/crash), Windows-silenced chime (`alerts.sound`), and 4-edge swipe-to-dismiss — alongside Smooth 0.7.1's instant notification polling fix and Electron/Discord click forwarding.
-- **Live Browser Downloads**: Real-time progress ring in the Pill, floating Downloads panel, and Home Downloads tab (with Smooth 0.7.1's `starts_something()` safety guard on executable files).
-- **Clipboard Quick Transforms (`clip_fix.rs`)**: 12 one-click text transforms (`Ctrl+T` / Transform submenu) alongside Smooth 0.7.1's OCR, QR codes, and encrypted DPAPI vault.
-- **Antigravity AI Quota**: Auto-detects `agy usage --json` (120s cache) with App/CLI/IDE/VS Code toggles and separate/combined quota display.
-- **System Plumbing**: Detached Explorer COM launches (`IShellWindows`), split-privilege elevated key hook helper (`--key-hook`, covering all 19 Smooth 0.7.1 key variants & 12 flags), tray icon cache (`tray_cache.bin`) & UIPI forwarding, and Z-order band protection.
-- **Home, Bar & Menus**: Notifications tab first, `×` dismiss button on Home media card, 3-level Calendar picker (`Days → Months → Years`) preserving Smooth 0.7.1's Lunar Calendar, `Lock dock layout` in `Menu::Bar`, `PreviewOrder` (`Recent` / `Opened`), and right-click menus for Battery, Network, and Clock.
-- **Brand & i18n**: Gradient WinDrift logo, `en` & `vi` catalogs (with accentless Vietnamese search & OTP hints).
+- **Rebuilt on Smooth v0.7.1**: Vertical bar support, left/right/middle island zones, 40 languages (with RTL Arabic/Persian layout), ARM64 builds (`windrift-arm64.exe`), Bluetooth device battery rings, GPU island, song lyrics, OCR, QR codes, DPAPI-encrypted clipboard history, lunar/Persian secondary calendar, virtual desktops on the bar, instant notification polling, and Electron/Discord notification click forwarding.
+- **Windows 11 25H2 Start Menu**: `StartStyle::Win11` category cards (`AppsAs::Category`), DirectComposition modal presentation, `AppUsage` frecency ranking, inline Start view switcher, folder grouping & collapsing, pinned app drag-and-drop folders, tightened pinned icon sizing, `.lnk` reveal, and smooth motion springs.
+- **Upgraded Windows 11-Style Search**: 5 filter tabs (`All / Settings / Apps / Documents / Web`, cycled with `Tab`), Best Match & Settings-first ranking, `SearchGroup` sections, Quick Access, file recency scoring, App Jump Lists, 65+ Windows Settings / Control Panel (`.cpl`) / MMC (`.msc`) entries with English & accentless Vietnamese keywords, `%VAR%` / direct path & Windows URI launching, and a 30s cached local folder scan alongside Windows Search & Everything.
+- **Interactive Notifications & Do Not Disturb**: Inline `<input>` text/selection replies and `<action>` buttons, floating `What::NoteReply` panel, compact Pill toast reply UX, persistent `incomingCall`/`alarm`/`reminder` scenarios, `IQuietHoursSettings` Do Not Disturb (`alerts.only_windrift`) with full restore paths via `quiet.txt` on exit/crash, Windows-silenced chime (`alerts.sound`) with cooldown, and 4-edge swipe-to-dismiss.
+- **Live Browser Downloads**: Real-time download progress ring in the Pill, floating Downloads panel, and Home Downloads tab, protected by Smooth 0.7.1's `starts_something()` safety guard for executable files.
+- **Clipboard Quick Transforms (`clip_fix.rs`)**: 12 one-click text transforms (`Ctrl+T` / Transform submenu) integrated alongside Smooth 0.7.1's OCR, QR codes, and encrypted DPAPI vault.
+- **Antigravity AI Quota**: Auto-detects `agy usage --json` (120s cache) with App / CLI / IDE / VS Code toggles and separate or combined quota display.
+
+### Home Panel, Bar, Switcher & Menus
+
+- **Home Panel**: Notifications tab first, matched v0.6.2 layout, `×` dismiss button with explicit `Cmd::Pause` media dismissal, and a 3-level Calendar picker (`Days → Months → Years`) with month auto-expand and persisted expanded state in `config.toml` (while preserving Smooth 0.7.1's Lunar Calendar).
+- **Bar & Status Menus**: Separate right-click menus for Battery, Network, and Clock; multi-window indicator dots; tightened Status spacing; `Lock dock layout` (island-only lock) in `Menu::Bar`; `HoverSpeed`; `AtRest::Icon`; Quick Settings slider percent enabled by default; `PreviewOrder` (`Recent` / `Opened`); and Start button rotation fixes.
+- **Alt+Tab Switcher**: Smooth `switcher_ring` spring animation, reliable raising over elevated/admin windows, and hover no longer moves selection unexpectedly.
+
+### System Plumbing, Compatibility & Fixes
+
+- **Elevated Key Hook & UAC Delegation**: Split-privilege `--key-hook` helper covering all 19 Smooth 0.7.1 key variants and 12 flags, with fixed UAC launch & delegation and restored click-through windows.
+- **Shell & Z-Order Reliability**: Detached Explorer COM launches (`IShellWindows`), tray icon cache (`tray_cache.bin`) & UIPI forwarding, Z-order `RaiseGuard` protection, and fixed `TaskbarCreated` deadlock.
+- **Seamless v0.6.2 Compatibility**: Full `config.toml` compatibility when upgrading from v0.6.2.
+- **Brand, Docs & i18n**: Updated gradient WinDrift logo, synced `README.md` branding / Tech Stack / Privacy documentation, and refreshed `en` & `vi` catalogs (including accentless Vietnamese search & OTP hints).
+
+## Upstream Smooth 0.7.1 & 0.7.0
+
+Below is the upstream Smooth 0.7.1 / 0.7.0 changelog included for reference.
 
 ### Upstream Smooth v0.7.1
 
-## 0.7.1
-
-### Fixed
+#### Fixed
 
 - Notifications show in the pill at once again. In 0.7.0 they could come many seconds late, or only with the next one.
 - A click on a notification of Discord, and of many other programs made with Electron, leads to the chat it is about. Until
   now it only brought their window to the front.
 
-## 0.7.0
+### Upstream Smooth v0.7.0
 
 Nearly all of this was proposed, sent in or reported by you: 773 pull requests and 563 issues were gone through for it. Most of what is new
 is off until you switch it on, so Smooth looks as before, and the settings have a search field to find it.
