@@ -174,6 +174,14 @@ pub enum Tab {
     Lyrics,
 }
 
+#[derive(Clone, Debug)]
+pub struct MediaDismissed {
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub at: Instant,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CalLevel {
     #[default]
@@ -795,8 +803,8 @@ pub struct State {
     pub day: Date,
     pub month: bool,
     pub cal_level: CalLevel,
-    /// Track fingerprint hidden via Home media card `×` button: `(app, title, artist)`.
-    pub media_dismissed: Option<(String, String, String)>,
+    /// Track fingerprint hidden via Home media card `×` button.
+    pub media_dismissed: Option<MediaDismissed>,
     pub drafts: BTreeMap<Field, TextBox>,
     pub field: Option<Field>,
     pub results: Vec<Hit>,
@@ -1360,7 +1368,7 @@ impl State {
         self.track.as_ref().filter(|t| self.heard(t) && !self.is_media_dismissed(t))
     }
     pub fn is_media_dismissed(&self, t: &os::media::Track) -> bool {
-        self.media_dismissed.as_ref().is_some_and(|(a, ti, ar)| *a == t.app && *ti == t.title && *ar == t.artist)
+        self.media_dismissed.as_ref().is_some_and(|d| d.app == t.app && d.title == t.title && d.artist == t.artist)
     }
     fn heard(&self, t: &os::media::Track) -> bool {
         self.cfg.pill.music && !self.cfg.pill.quiet.contains(&t.app)

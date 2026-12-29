@@ -510,8 +510,9 @@ impl App {
 
             Act::MediaDismiss => {
                 if let Some(t) = &self.st.track {
-                    self.st.media_dismissed = Some((t.app.clone(), t.title.clone(), t.artist.clone()));
-                    self.dirty |= topic::MEDIA | topic::VIEW;
+                    let _ = self.to.media.send(media::Cmd::Pause);
+                    self.st.media_dismissed = Some(MediaDismissed { app: t.app.clone(), title: t.title.clone(), artist: t.artist.clone(), at: Instant::now() });
+                    self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
                 }
             }
             Act::Day(d) => {
@@ -525,11 +526,14 @@ impl App {
             }
             Act::CalPick(d) => {
                 self.st.day = d;
-                self.st.cal_level = match self.st.cal_level {
-                    CalLevel::Years => CalLevel::Months,
-                    CalLevel::Months => CalLevel::Days,
-                    CalLevel::Days => CalLevel::Days,
-                };
+                match self.st.cal_level {
+                    CalLevel::Years => self.st.cal_level = CalLevel::Months,
+                    CalLevel::Months => {
+                        self.st.cal_level = CalLevel::Days;
+                        self.st.month = true;
+                    }
+                    CalLevel::Days => {}
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::CalShift(n) => {

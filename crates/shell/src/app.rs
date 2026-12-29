@@ -1536,9 +1536,9 @@ impl App {
             self.st.attention.remove(&h);
             if let Some(id) = self.st.owner.get(&h) {
                 self.st.blinking.remove(id);
-                if self.st.media_dismissed.as_ref().is_some_and(|(app, _, _)| app == id) {
+                if self.st.media_dismissed.as_ref().is_some_and(|d| d.at.elapsed() >= Duration::from_millis(1200) && d.app == *id) {
                     self.st.media_dismissed = None;
-                    self.dirty |= topic::MEDIA;
+                    self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
                 }
             }
             self.dirty |= topic::APPS;
@@ -1566,7 +1566,11 @@ impl App {
         }
         st.silent = t.as_ref().filter(|t| !t.playing).map(|_| st.silent.unwrap_or_else(Instant::now));
         if let Some(new_t) = &t {
-            if st.media_dismissed.as_ref().is_some_and(|(a, ti, ar)| *a != new_t.app || *ti != new_t.title || *ar != new_t.artist) {
+            let restore = st
+                .media_dismissed
+                .as_ref()
+                .is_some_and(|d| d.app != new_t.app || d.title != new_t.title || d.artist != new_t.artist || (new_t.playing && d.at.elapsed() >= Duration::from_millis(600)));
+            if restore {
                 st.media_dismissed = None;
             }
         } else {

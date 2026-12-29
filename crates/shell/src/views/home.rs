@@ -12,6 +12,7 @@ const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 /// The list under the tabs, with three notifications in it, and with six.
 const LIST: f32 = 186.0;
+const LIST_EXPANDED: f32 = 250.0;
 const LIST_MOST: f32 = 406.0;
 /// Shorter than this a list is of no use.
 const SHORT: f32 = 120.0;
@@ -90,8 +91,9 @@ fn parts(st: &State, ctx: Ctx) -> Parts {
     p.events = st.agenda(st.day).len().min(EVENTS).min(1 + more).max(1);
     let most = SHORT + room - p.height(st, weeks);
     // A longer list leaves the bar free, and a little air above the panel.
+    let base_list = if tab(st) == Some(Tab::Notes) && st.note_open.is_some() { LIST_EXPANDED } else { LIST };
     let roomy = needs(st).min(LIST_MOST).min(most - crate::layout::strip(st) - 16.0);
-    p.list = p.list.map(|_| most.min(LIST).max(roomy).max(SHORT));
+    p.list = p.list.map(|_| most.min(base_list).max(roomy).max(SHORT));
     p
 }
 /// How tall the list has to be for all that waits there. The same for every tab, so that they stay where they are when
@@ -188,20 +190,33 @@ pub fn draw(ui: &mut Ui) {
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
-        if on == Tab::Notes && rows > 0 {
-            ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
-            list.cut_bottom(6.0);
-        }
-        if on == Tab::Downloads {
-            let mut row = list.cut_bottom(28.0);
-            list.cut_bottom(6.0);
-            if st.downloads.iter().any(|d| d.is_completed()) {
-                let clear = row.cut_right(140.0);
-                row.cut_right(6.0);
-                ui.button(clear, None, tr("Clear completed"), Kind::Quiet, Act::DownloadsClear);
-            }
-            if let Some(dir) = smooth_platform::downloads::default_dir() {
-                ui.button(row, None, tr("Open Downloads folder"), Kind::Quiet, Act::Url(dir.to_string_lossy().into_owned()));
+        if rows > 0 {
+            match on {
+                Tab::Stash => {
+                    let top = list.cut_top(28.0);
+                    list.cut_top(6.0);
+                    let [more, clear] = top.center(top.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
+                    ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
+                    ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
+                }
+                Tab::Notes => {
+                    let top = list.cut_top(28.0);
+                    list.cut_top(6.0);
+                    ui.button(top.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+                }
+                Tab::Downloads => {
+                    let mut row = list.cut_top(28.0);
+                    list.cut_top(6.0);
+                    if st.downloads.iter().any(|d| d.is_completed()) {
+                        let clear = row.cut_right(140.0);
+                        row.cut_right(6.0);
+                        ui.button(clear, None, tr("Clear completed"), Kind::Quiet, Act::DownloadsClear);
+                    }
+                    if let Some(dir) = smooth_platform::downloads::default_dir() {
+                        ui.button(row, None, tr("Open Downloads folder"), Kind::Quiet, Act::Url(dir.to_string_lossy().into_owned()));
+                    }
+                }
+                _ => {}
             }
         }
         if rows == 0 {
@@ -220,8 +235,7 @@ pub fn draw(ui: &mut Ui) {
         } else if on == Tab::Notes {
             ui.out.body = Some((list, note_rows_height(st)));
         } else {
-            let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            ui.out.body = Some((list, rows as f32 * row_height(on)));
         }
     }
     if st.cfg.home.calendar {
@@ -526,9 +540,6 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
             }
-            let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
-            ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
-            ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
         }
         Tab::Todo => {
             for (i, t) in st.todos.iter().enumerate() {
@@ -1034,7 +1045,7 @@ mod tests {
         st.notes = notes(5);
         let out = easel.draw(&st, ctx, size(&st, ctx), draw);
         let (list, total) = out.body.unwrap();
-        assert!(clear(&out).unwrap().y >= list.bottom());
+        assert!(clear(&out).unwrap().bottom() <= list.y);
         assert!(clear(&easel.draw(&st, ctx, (list.w, total), body)).is_none(), "one is enough");
     }
     #[test]
