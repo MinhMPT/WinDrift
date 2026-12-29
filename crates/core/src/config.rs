@@ -171,6 +171,10 @@ impl Calendar {
 }
 choice!(Units { Celsius, Fahrenheit });
 choice!(
+    /// Which Start menu layout is shown.
+    StartStyle { Smooth, Win11 }
+);
+choice!(
     /// How Start shows all apps: as tiles, as a list under letters, or grouped by category.
     AppsAs { Grid, List, Category }
 );
@@ -1002,6 +1006,7 @@ pub struct SearchCfg {
     pub windows_start: bool,
     pub start_at: StartAt,
     pub start_size: StartSize,
+    pub start_style: StartStyle,
     pub pinned: bool,
     /// Whether Start shows more than two rows of pinned apps.
     pub start_pins_expanded: bool,
@@ -1292,6 +1297,7 @@ impl Default for SearchCfg {
             windows_start: false,
             start_at: StartAt::Pill,
             start_size: StartSize::Normal,
+            start_style: StartStyle::Smooth,
             pinned: true,
             start_pins_expanded: false,
             recent: true,
@@ -1941,6 +1947,7 @@ lock_layout = true
 start_pins = ["app1", "app2"]
 
 [search]
+start_style = "win11"
 apps_view = "category"
 start_pins_expanded = true
 
@@ -1963,6 +1970,7 @@ antigravity_display = "combined"
         assert_eq!(c.bar.preview_order, PreviewOrder::Opened);
         assert!(c.bar.locked);
         assert_eq!(c.bar.start_pins.as_ref().map(|p| p.0.len()), Some(2));
+        assert_eq!(c.search.start_style, StartStyle::Win11);
         assert_eq!(c.search.apps_as, AppsAs::Category);
         assert!(c.search.start_pins_expanded);
         assert!(c.alerts.only_windrift);

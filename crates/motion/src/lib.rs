@@ -183,6 +183,18 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// Alt+Tab selection ring: snappy with zero overshoot.
+    pub fn switcher_ring(&self) -> Option<Spring> {
+        self.spring(60.0, 1.0)
+    }
+    /// Floating Start menu category/folder modal opening spring.
+    pub fn category_open(&self) -> Option<Spring> {
+        self.spring(20.0, 0.84)
+    }
+    /// Floating Start menu category/folder modal closing spring (no overshoot).
+    pub fn category_close(&self) -> Option<Spring> {
+        self.spring(26.0, 1.0)
+    }
     /// One line of a song giving way to the next: slow enough to be seen, done long before the one after it.
     pub fn verse(&self) -> (Option<Spring>, Duration) {
         (self.spring(11.0, 0.85), self.time(240.0))
@@ -352,5 +364,13 @@ mod tests {
         assert_eq!(m.panel().unwrap().overshoot(), 0.0);
         assert_eq!(m.emerge(1.0).unwrap().overshoot(), 0.0);
         assert!(m.hop().is_zero());
+    }
+    #[test]
+    fn switcher_ring_is_much_faster_than_follow() {
+        let m = Motion::default();
+        let (fast, norm) = (m.switcher_ring().unwrap(), m.follow().unwrap());
+        assert_eq!(fast.overshoot(), 0.0);
+        assert!(fast.settle(0.01) < norm.settle(0.01) * 0.5, "fast={} norm={}", fast.settle(0.01), norm.settle(0.01));
+        assert!(Motion { reduced: true, ..Default::default() }.switcher_ring().is_none());
     }
 }

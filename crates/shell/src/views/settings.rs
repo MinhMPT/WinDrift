@@ -458,6 +458,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "search.windows_start",
             "search.start_at",
             "search.start_size",
+            "search.start_style",
             "search.pinned",
             "search.start_pins_expanded",
             "search.recent",
@@ -1103,6 +1104,7 @@ fn search(l: &mut List) {
     let put = |to: StartAt| -> Change { Rc::new(move |c: &mut Config| c.search.start_at = to) };
     l.pick(tr("Where Start opens"), "", &places.iter().map(|(name, to)| (*name, now == *to, put(*to))).collect::<Vec<_>>());
     l.pick(tr("Size of Start"), "", picks!(cfg.search.start_size, search.start_size; tr("Small") => StartSize::Small, tr("Normal") => StartSize::Normal, tr("Large") => StartSize::Large));
+    l.pick(tr("Start layout"), "", picks!(cfg.search.start_style, search.start_style; tr("Smooth") => StartStyle::Smooth, tr("Windows 11") => StartStyle::Win11));
     l.toggle(tr("Show pinned apps"), "", cfg.search.pinned, |c| c.search.pinned ^= true);
     if cfg.search.pinned {
         l.toggle(tr("Expand pinned apps"), tr("Show all rows of pinned apps in Start"), cfg.search.start_pins_expanded, |c| c.search.start_pins_expanded ^= true);

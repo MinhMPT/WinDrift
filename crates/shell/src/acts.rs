@@ -960,6 +960,8 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        self.st.usage.record(&id, util::now(), 1.0);
+        self.unsaved.usage = true;
         let profile = self.st.profile(&id).cloned();
         util::thread("launch", move || {
             if let Some(p) = profile {
@@ -975,6 +977,8 @@ impl App {
         self.expect();
         self.close(false);
         self.starts(&id);
+        self.st.usage.record(&id, util::now(), 1.0);
+        self.unsaved.usage = true;
         let exe = self.st.wins.iter().find(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.exe.clone()).unwrap_or_default();
         let (link, name, profile) = (self.link.clone(), self.st.app_name(&id), self.st.profile(&id).cloned());
         util::thread("open", move || {

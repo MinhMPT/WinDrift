@@ -1071,3 +1071,7 @@ Instant = Tức thì
 Windows = Windows
 Islands stay in place; apps can still be dragged = Giữ nguyên vị trí các island; vẫn kéo thả được biểu tượng ứng dụng
 Unlock dock layout above to rearrange islands. = Mở khóa bố cục thanh dock ở trên để sắp xếp lại các island.
+Start layout = Bố cục Start
+Smooth = Smooth
+Windows 11 = Windows 11
+View = Chế độ xem

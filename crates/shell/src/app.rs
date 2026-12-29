@@ -171,6 +171,7 @@ const OWN: &str = "events.json";
 const STASH: &str = "stash.json";
 const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
+const USAGE: &str = "usage.json";
 
 /// Where the agents of a program come from.
 #[derive(Default)]
@@ -193,6 +194,7 @@ pub struct Unsaved {
     pub stash: bool,
     pub screen: bool,
     pub habits: bool,
+    pub usage: bool,
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -453,6 +455,7 @@ impl App {
         st.stash.most = Some(st.cfg.feeds.remember);
         st.screen = store::load(&file(SCREEN));
         st.habits = store::load(&file(HABITS));
+        st.usage = store::load(&file(USAGE));
         st.contrast = util::contrast();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
@@ -1538,7 +1541,10 @@ impl App {
             self.st.attention.remove(&h);
             if let Some(id) = self.st.owner.get(&h) {
                 self.st.blinking.remove(id);
-                if self.st.media_dismissed.as_ref().is_some_and(|d| d.at.elapsed() >= Duration::from_millis(1200) && d.app == *id) {
+                let id_owned = id.clone();
+                self.st.usage.record(&id_owned, util::now(), 0.3);
+                self.unsaved.usage = true;
+                if self.st.media_dismissed.as_ref().is_some_and(|d| d.at.elapsed() >= Duration::from_millis(1200) && d.app == id_owned) {
                     self.st.media_dismissed = None;
                     self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
                 }
@@ -3812,6 +3818,9 @@ impl App {
         if u.habits {
             ok &= to.save(file(HABITS), &st.habits).is_ok();
         }
+        if u.usage {
+            ok &= to.save(file(USAGE), &st.usage).is_ok();
+        }
         if !ok {
             // The disk may be full or busy; what is not written yet is not forgotten.
             self.unsaved = u;
@@ -3828,6 +3837,7 @@ impl App {
             Some(STASH) => u.stash = true,
             Some(SCREEN) => u.screen = true,
             Some(HABITS) => u.habits = true,
+            Some(USAGE) => u.usage = true,
             _ => return,
         }
         self.after(Tick::Save, 30_000);

@@ -212,6 +212,48 @@ pub fn finish_writing() {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppStat {
+    /// Exponentially decayed launch/activation score (7-day half-life).
+    pub score: f64,
+    /// Last opened/activated UTC timestamp (seconds).
+    pub last: i64,
+    /// Total recorded launches/activations.
+    pub launches: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppUsage {
+    pub apps: BTreeMap<String, AppStat>,
+}
+
+const HALF_LIFE: f64 = 7.0 * 86_400.0;
+
+impl AppUsage {
+    pub fn record(&mut self, id: &str, now: i64, weight: f64) {
+        if id.is_empty() || weight <= 0.0 {
+            return;
+        }
+        let s = self.apps.entry(id.to_string()).or_default();
+        if s.last > 0 && now > s.last {
+            s.score *= 0.5_f64.powf((now - s.last) as f64 / HALF_LIFE);
+        }
+        s.score += weight;
+        s.last = now.max(s.last);
+        s.launches += 1;
+    }
+
+    pub fn frecency(&self, id: &str, now: i64) -> f64 {
+        let Some(s) = self.apps.get(id) else { return 0.0 };
+        let dt = (now - s.last).max(0) as f64;
+        let decayed = s.score * 0.5_f64.powf(dt / HALF_LIFE);
+        let recency = 1.5 / (1.0 + dt / 3600.0);
+        decayed + recency
+    }
+}
+
 /// A timer that outlives a restart of the program.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

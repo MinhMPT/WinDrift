@@ -83,6 +83,8 @@ pub enum Menu {
     One(String, isize),
     StartApp(String),
     StartFolder(u32),
+    /// Quick view mode picker inside Start (`Category` / `Grid` / `List`).
+    StartView,
     /// The letters all apps begin with.
     Letters,
     /// Asks first: many uninstallers do not.
@@ -786,6 +788,7 @@ pub struct State {
     pub stash: Stash,
     pub screen: ScreenTime,
     pub habits: Habits,
+    pub usage: smooth_core::store::AppUsage,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
@@ -999,6 +1002,7 @@ impl State {
             stash: Default::default(),
             screen: Default::default(),
             habits: Default::default(),
+            usage: Default::default(),
             accounts: vec![],
             found: Default::default(),
             github: vec![],

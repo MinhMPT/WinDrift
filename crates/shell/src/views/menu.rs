@@ -134,6 +134,16 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             v
         }
+        Menu::StartView => {
+            use smooth_core::config::AppsAs;
+            [(AppsAs::Category, tr("Categories")), (AppsAs::Grid, tr("Grid")), (AppsAs::List, tr("List"))]
+                .into_iter()
+                .map(|(mode, label)| {
+                    let g = if st.cfg.search.apps_as == mode { g::CHECK } else { NONE };
+                    i(g, label, Act::Set(std::rc::Rc::new(move |c| c.search.apps_as = mode)))
+                })
+                .collect()
+        }
         Menu::Letters => vec![],
         Menu::StartFolder(id) => {
             vec![i(g::FOLDER, tr("Open folder"), Act::StartTile(smooth_core::start::Tile::Folder(*id))), i(g::EDIT, tr("Rename"), Act::EditFolder(*id)), i(g::APPS, tr("Ungroup"), Act::Ungroup(*id))]

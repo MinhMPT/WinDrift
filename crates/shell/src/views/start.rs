@@ -100,8 +100,9 @@ fn pins_height(st: &State, most: usize) -> f32 {
     if !st.cfg.search.pinned {
         return 0.0;
     }
+    let cap = if st.cfg.search.start_pins_expanded || st.pin_drag.is_some() { most } else { most.min(2) };
     let count = st.cfg.bar.start_pins.as_ref().map_or_else(|| st.pins().len(), |p| p.0.len());
-    HEADER + count.div_ceil(cols(st, false)).clamp(1, most) as f32 * TILE
+    HEADER + count.div_ceil(cols(st, false)).clamp(1, cap) as f32 * TILE
 }
 fn files_height(st: &State) -> f32 {
     match recent(st) {
@@ -404,6 +405,10 @@ pub fn body(ui: &mut Ui) {
     let az = top.cut_right(w).center(w, 24.0);
     ui.spot(az, tr("Go to a letter"), 9.0, Act::Open(What::Menu(Menu::Letters))).tip = Some(tr("Go to a letter").into());
     ui.center(AZ, az, 12.0, 600, c.dim);
+    top.cut_right(4.0);
+    let vw = ui.p.measure(tr("View"), 11.5, 600) + 22.0;
+    let vb = top.cut_right(vw).center(vw, 24.0);
+    ui.button(vb, None, tr("View"), Kind::Quiet, Act::Open(What::Menu(Menu::StartView)));
     ui.text(tr("All apps"), top, 13.0, 600, c.dim);
     if st.cfg.search.apps_as == AppsAs::List {
         return list(ui, a);
@@ -453,19 +458,50 @@ fn list(ui: &mut Ui, mut a: Rect) {
 }
 
 fn categories(ui: &mut Ui, mut a: Rect) {
+    use smooth_core::start_cat::StartEntry;
     let (st, c) = (ui.st, ui.c);
     let all = listed(st);
     let cols = cols(st, false);
-    let groups = smooth_core::start_cat::group_by_category_ranked(&all, |app| (&app.id, &app.name, &app.target, &app.folder), |_| 0.0);
+    let now = st.now;
+    let groups = smooth_core::start_cat::group_by_category_ranked(&all, |app| (&app.id, &app.name, &app.target, &app.folder), |app| st.usage.frecency(&app.id, now));
     for (cat, idxs) in groups {
         ui.text(tr(cat.name()), a.cut_top(LETTER).inset(6.0, 0.0), 12.5, 600, c.dim);
-        for row in idxs.chunks(cols) {
-            for (&i, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
-                let app = all[i];
+        let entries = smooth_core::start_cat::collapse_folders(&idxs, &all, |app| &app.folder);
+        let mut flat: Vec<StartEntry> = Vec::with_capacity(entries.len());
+        for e in entries {
+            match e {
+                StartEntry::Folder { name, items } if st.open_folders.contains(&name) => {
+                    flat.push(StartEntry::Folder { name, items: vec![] });
+                    for i in items {
+                        flat.push(StartEntry::App(i));
+                    }
+                }
+                other => flat.push(other),
+            }
+        }
+        for row in flat.chunks(cols) {
+            for (entry, r) in row.iter().zip(a.cut_top(TILE).columns(cols, 0.0)) {
                 let q = r.inset(4.0, 3.0);
-                ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
-                app_icon(ui, tile_icon(q), &app.id);
-                tile_name(ui, r, &app.name);
+                match entry {
+                    StartEntry::App(i) => {
+                        let app = all[*i];
+                        ui.spot(q, &app.name, 16.0, Act::Launch(app.id.clone())).alt = Act::Open(What::Menu(Menu::StartApp(app.id.clone())));
+                        app_icon(ui, tile_icon(q), &app.id);
+                        tile_name(ui, r, &app.name);
+                    }
+                    StartEntry::Folder { name, items } => {
+                        let open = st.open_folders.contains(name);
+                        ui.spot(q, name, 16.0, Act::AppFolder(name.clone())).role = Role::Toggle(open);
+                        let icon = tile_icon(q);
+                        if items.is_empty() {
+                            ui.p.fill(icon, 12.0, c.card);
+                            ui.p.icon(g::FOLDER, icon, 22.0, c.accent);
+                        } else {
+                            folder_icon(ui, icon, items.iter().map(|i| all[*i].id.as_str()));
+                        }
+                        tile_name(ui, r, name);
+                    }
+                }
             }
         }
     }
