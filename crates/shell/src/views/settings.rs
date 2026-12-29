@@ -437,6 +437,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "home.media",
             "home.timer",
             "home.stash",
+            "home.downloads",
             "home.todo",
             "home.notifications",
             "home.calendar",
@@ -478,6 +479,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.opencode",
             "alerts.shots",
             "alerts.downloads",
+            "alerts.downloads_dir",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "general.elevated_keys", "switcher.same_app"],
         Page::Ai => &[
@@ -1006,6 +1008,7 @@ fn home(l: &mut List) {
     l.toggle(tr("Music"), "", cfg.home.media, |c| c.home.media ^= true);
     l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
     l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
+    l.toggle(tr("Downloads"), tr("Active and recent browser downloads"), cfg.home.downloads, |c| c.home.downloads ^= true);
     l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
     l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
     l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
@@ -1128,7 +1131,10 @@ fn alerts(l: &mut List) {
     l.toggle(tr("Over full screen"), tr("New ones and login codes also show over a video or a game"), cfg.alerts.over_full, |c| c.alerts.over_full ^= true);
     l.toggle(tr("Offer login codes"), tr("A code from a message is one click from the clipboard"), cfg.alerts.codes, |c| c.alerts.codes ^= true);
     l.toggle(tr("Screenshots"), tr("They wait in the pill for a moment, to be dragged where you need them"), cfg.alerts.shots, |c| c.alerts.shots ^= true);
-    l.toggle(tr("Downloads"), tr("A file waits in the pill once it is complete, to be opened or dragged away"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+    l.toggle(tr("Downloads"), tr("Track browser download progress and completed files in the pill"), cfg.alerts.downloads, |c| c.alerts.downloads ^= true);
+    if cfg.alerts.downloads {
+        l.field(tr("Extra downloads folder"), tr("Optional folder to watch in addition to Windows Downloads"), Field::DownloadsDir, "D:\\Downloads");
+    }
     l.section("T3 Code");
     l.pick(
         tr("Agents"),

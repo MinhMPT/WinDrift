@@ -239,6 +239,7 @@ pub struct Services {
     pub power: Sender<power::Pick>,
     pub stats: Sender<Option<stats::Ask>>,
     pub clips: Sender<()>,
+    pub downloads: Sender<os::downloads::Cmd>,
     pub loader: Loader,
 }
 impl Services {
@@ -469,6 +470,7 @@ impl App {
             power: power::schemes(link.post(Msg::Schemes)),
             stats: jobs::stats(&link),
             clips: jobs::clips(&link),
+            downloads: os::downloads::start(link.post(Msg::Downloads), st.cfg.alerts.downloads, st.cfg.alerts.downloads_dir.clone()),
             loader: Loader::new(&link),
         };
         let writer = {
@@ -586,9 +588,6 @@ impl App {
         wins::watch(a.link.post(Msg::Windows));
         wins::watch_xbox(a.link.post(Msg::Xbox));
         os::privacy::watch(a.link.post(Msg::InUse));
-        if a.st.cfg.alerts.downloads {
-            os::downloads::watch(a.link.post(Msg::Downloaded));
-        }
         os::apps::watch(a.link.post(|()| Msg::AppsChanged));
         let link = a.link.clone();
         // To the very end.
@@ -1744,7 +1743,17 @@ impl App {
             }
             Msg::Copied(c) => self.copied(c),
             Msg::Brought(all, text) => self.brought(all, text),
-            Msg::Downloaded(d) => self.downloaded(d),
+            Msg::Downloads(items) => {
+                let newly_done = items.iter().any(|d| d.is_completed() && !st.downloads.iter().any(|old| old.id == d.id && old.is_completed()));
+                let keep: std::collections::HashSet<&str> = items.iter().map(|d| d.id.as_str()).collect();
+                st.download_pill_dismissed.retain(|id| keep.contains(id.as_str()));
+                st.downloads = items;
+                if newly_done {
+                    st.download_pill_until = Some(Instant::now() + Duration::from_secs(6));
+                    self.after(Tick::Pill, 6100);
+                }
+                self.dirty |= topic::PILL | topic::VIEW;
+            }
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Unheard(id) => {
@@ -2869,7 +2878,14 @@ impl App {
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
-                for (f, t) in [(Field::Name, &c.general.name), (Field::Words, &c.pill.words), (Field::Engine, &c.search.own), (Field::Github, &c.feeds.github), (Field::AntigravityPath, &c.ai.antigravity_path)] {
+                for (f, t) in [
+                    (Field::Name, &c.general.name),
+                    (Field::Words, &c.pill.words),
+                    (Field::Engine, &c.search.own),
+                    (Field::Github, &c.feeds.github),
+                    (Field::AntigravityPath, &c.ai.antigravity_path),
+                    (Field::DownloadsDir, &c.alerts.downloads_dir),
+                ] {
                     self.st.drafts.insert(f, TextBox::new(t));
                 }
                 self.st.autostart = crate::install::autostart();
@@ -3567,11 +3583,14 @@ impl App {
             media::quiet(&now.pill.quiet);
             let _ = self.to.media.send(media::Cmd::Sessions);
         }
-        if was.alerts.downloads != now.alerts.downloads {
-            os::downloads::stop();
-            if now.alerts.downloads {
-                os::downloads::watch(self.link.post(Msg::Downloaded));
+        if was.alerts.downloads != now.alerts.downloads || was.alerts.downloads_dir != now.alerts.downloads_dir {
+            let _ = self.to.downloads.send(os::downloads::Cmd::Configure { enabled: now.alerts.downloads, custom_dir: now.alerts.downloads_dir.clone() });
+            if !now.alerts.downloads {
+                self.st.downloads.clear();
+                self.st.download_pill_until = None;
+                self.st.download_pill_dismissed.clear();
             }
+            self.dirty |= topic::PILL | topic::VIEW;
         }
         if was.pill != now.pill {
             self.lyrics();

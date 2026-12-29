@@ -953,6 +953,7 @@ pub struct Home {
     pub new_songs: bool,
     pub timer: bool,
     pub stash: bool,
+    pub downloads: bool,
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
@@ -1031,6 +1032,8 @@ pub struct Alerts {
     pub shots: bool,
     /// So do files that were downloaded.
     pub downloads: bool,
+    /// Optional extra folder to watch for browser downloads.
+    pub downloads_dir: String,
     pub muted: Vec<String>,
     /// Apps whose flashing means nothing. Their notifications still count.
     pub no_flash: Vec<String>,
@@ -1242,6 +1245,7 @@ impl Default for Home {
             new_songs: false,
             timer: true,
             stash: true,
+            downloads: true,
             todo: true,
             notifications: true,
             calendar: true,
@@ -1307,7 +1311,8 @@ impl Default for Alerts {
             copilot: Agents::Off,
             opencode: Agents::Off,
             shots: true,
-            downloads: false,
+            downloads: true,
+            downloads_dir: String::new(),
             muted: vec![],
             no_flash: vec![],
         }

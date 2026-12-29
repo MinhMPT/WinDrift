@@ -21,7 +21,7 @@ const EVENTS: usize = 4;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.stash, Tab::Stash), (h.downloads, Tab::Downloads), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 fn has_lyrics(st: &State) -> bool {
     st.cfg.pill.lyrics && st.music().is_some()
@@ -170,6 +170,7 @@ pub fn draw(ui: &mut Ui) {
                 .map(|t| {
                     let (name, n) = match t {
                         Tab::Stash => (tr("Stash"), 0),
+                        Tab::Downloads => (tr("Downloads"), st.downloads.iter().filter(|d| d.is_active()).count()),
                         Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                         Tab::Notes => (tr("Notifications"), st.unread()),
                         Tab::Lyrics => (tr("Lyrics"), 0),
@@ -191,9 +192,22 @@ pub fn draw(ui: &mut Ui) {
             ui.button(list.cut_bottom(28.0).center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
             list.cut_bottom(6.0);
         }
+        if on == Tab::Downloads {
+            let mut row = list.cut_bottom(28.0);
+            list.cut_bottom(6.0);
+            if st.downloads.iter().any(|d| d.is_completed()) {
+                let clear = row.cut_right(140.0);
+                row.cut_right(6.0);
+                ui.button(clear, None, tr("Clear completed"), Kind::Quiet, Act::DownloadsClear);
+            }
+            if let Some(dir) = smooth_platform::downloads::default_dir() {
+                ui.button(row, None, tr("Open Downloads folder"), Kind::Quiet, Act::Url(dir.to_string_lossy().into_owned()));
+            }
+        }
         if rows == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
+                Tab::Downloads => ui.empty(list, g::DOWNLOAD, tr("No downloads"), tr("Browser downloads appear here automatically")),
                 Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
                 Tab::Notes if st.notes_denied => {
                     ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
@@ -446,6 +460,7 @@ fn timer(ui: &mut Ui, r: Rect) {
 fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Stash => st.stash.items.len(),
+        Tab::Downloads => st.downloads.len(),
         Tab::Todo => st.todos.len(),
         Tab::Lyrics => st.lyrics.as_ref().map_or(0, |l| l.len()),
         Tab::Notes => st.note_rows().len(),
@@ -454,6 +469,7 @@ fn rows(st: &State, t: Tab) -> usize {
 fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
+        Tab::Downloads => 64.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
         Tab::Lyrics => 34.0,
@@ -475,6 +491,12 @@ pub fn body(ui: &mut Ui) {
     let mut a = ui.p.area();
     let h = row_height(t);
     match t {
+        Tab::Downloads => {
+            for item in &st.downloads {
+                let r = a.cut_top(h).inset(0.0, 3.0);
+                super::downloads::draw_row(ui, item, r);
+            }
+        }
         Tab::Stash => {
             for i in &st.stash.items {
                 let mut r = a.cut_top(h);

@@ -73,7 +73,7 @@ pub enum Msg {
     Copied(Copied),
     /// Pictures dropped on the bar that were no files, and the text that came with them.
     Brought(Vec<Copied>, Option<String>),
-    Downloaded(os::downloads::Download),
+    Downloads(Vec<smooth_core::downloads::DownloadItem>),
     /// Can Windows read words in pictures?
     Reads(bool),
     /// The words in a picture, or what went wrong.

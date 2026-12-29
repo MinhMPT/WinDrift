@@ -465,6 +465,19 @@ impl App {
                 self.st.toast = None;
                 self.dirty |= topic::NOTES;
             }
+            Act::DownloadDismiss(id) => {
+                let _ = self.to.downloads.send(smooth_platform::downloads::Cmd::Dismiss(id.clone()));
+                self.st.download_pill_dismissed.insert(id.clone());
+                self.st.downloads.retain(|d| d.id != id);
+                self.dirty |= topic::PILL | topic::VIEW;
+            }
+            Act::DownloadsClear => {
+                let _ = self.to.downloads.send(smooth_platform::downloads::Cmd::ClearCompleted);
+                self.st.download_pill_until = None;
+                self.st.download_pill_dismissed.clear();
+                self.st.downloads.retain(|d| !d.is_completed());
+                self.dirty |= topic::PILL | topic::VIEW;
+            }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
                     if self.copy_code(&c.digits) {
@@ -1088,7 +1101,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Words | Field::Engine | Field::Github | Field::AntigravityPath => self.set_field(None),
+            Field::Name | Field::Words | Field::Engine | Field::Github | Field::AntigravityPath | Field::DownloadsDir => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -1112,6 +1125,7 @@ impl App {
                 self.set(|c| c.feeds.github = name)
             }
             Field::AntigravityPath => self.set(|c| c.ai.antigravity_path = t),
+            Field::DownloadsDir => self.set(|c| c.alerts.downloads_dir = t),
             _ => {}
         }
     }

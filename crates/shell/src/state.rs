@@ -39,6 +39,8 @@ pub enum What {
     Start,
     StartFolder(u32),
     Code,
+    /// Active and recently completed browser downloads.
+    Downloads,
     /// What was copied, to choose from.
     Clips,
     /// The screenshot that was just taken.
@@ -157,6 +159,7 @@ impl Page {
 pub enum Tab {
     #[default]
     Stash,
+    Downloads,
     Todo,
     Notes,
     /// The words of the song.
@@ -183,6 +186,8 @@ pub enum Field {
     Engine,
     /// Optional custom path to `agy.exe` or exported quota JSON.
     AntigravityPath,
+    /// Optional extra browser downloads directory.
+    DownloadsDir,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -334,6 +339,8 @@ pub enum Act {
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
     NotesClear,
+    DownloadDismiss(String),
+    DownloadsClear,
     CopyCode,
     Day(Date),
     Forecast(usize),
@@ -577,6 +584,7 @@ pub enum Pill {
     Hint,
     Toast,
     Shot,
+    Download,
     Code,
     Timer,
     Media,
@@ -706,6 +714,9 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    pub downloads: Vec<smooth_core::downloads::DownloadItem>,
+    pub download_pill_until: Option<Instant>,
+    pub download_pill_dismissed: std::collections::HashSet<String>,
     pub volume_until: Option<Instant>,
     /// The app whose volume the pill shows, and how loud it is, if it is not that of everything.
     pub louder: Option<(String, f32)>,
@@ -917,6 +928,9 @@ impl State {
             toast: None,
             code: None,
             shot: None,
+            downloads: vec![],
+            download_pill_until: None,
+            download_pill_dismissed: std::collections::HashSet::new(),
             volume_until: None,
             louder: None,
             song_until: None,
@@ -1330,11 +1344,24 @@ impl State {
             self.pill_below(monitor)
         }
     }
+    /// Active downloads and completed downloads currently eligible to appear on the pill.
+    pub fn pill_downloads(&self) -> (Vec<&smooth_core::downloads::DownloadItem>, Vec<&smooth_core::downloads::DownloadItem>) {
+        if !self.cfg.alerts.downloads {
+            return (vec![], vec![]);
+        }
+        let now = Instant::now();
+        let active: Vec<_> = self.downloads.iter().filter(|d| d.is_active()).collect();
+        let show_done = self.download_pill_until.is_some_and(|t| t > now);
+        let done: Vec<_> = if show_done { self.downloads.iter().filter(|d| d.is_completed() && !self.download_pill_dismissed.contains(&d.id)).collect() } else { vec![] };
+        (active, done)
+    }
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
+        let (dl_active, dl_done) = self.pill_downloads();
+        let has_dl = !dl_active.is_empty() || !dl_done.is_empty();
         if shot.is_some() && shot > toast {
             // Of these two whichever came last.
             Pill::Shot
@@ -1342,6 +1369,8 @@ impl State {
             Pill::Toast
         } else if self.tells(monitor) && self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if has_dl {
+            Pill::Download
         } else if self.music().is_some() && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
         } else {

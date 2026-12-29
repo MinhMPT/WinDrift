@@ -247,6 +247,21 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
             Pill::Hint => (st.hint.as_ref().map(|h| format!("{} {}", h.what, h.how).trim().into())?, Act::Toggle(What::Home)),
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (pair(tr("Copy"), &st.code.as_ref()?.digits), Act::CopyCode),
+            Pill::Download => {
+                let (active, done) = st.pill_downloads();
+                if let Some(d) = active.first() {
+                    (pair(tr("Downloads"), &d.name), Act::Toggle(What::Downloads))
+                } else if done.len() == 1 {
+                    let act = if smooth_core::downloads::starts_something(&done[0].name) {
+                        Act::Reveal(done[0].path.clone())
+                    } else {
+                        Act::Url(done[0].path.clone())
+                    };
+                    (pair(tr("Download complete"), &done[0].name), act)
+                } else {
+                    (tr("Downloads").into(), Act::Toggle(What::Downloads))
+                }
+            }
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(if st.cfg.pill.player { What::Player } else { What::Home })),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
@@ -1442,6 +1457,38 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);
         }
+        Pill::Download => {
+            let (active, done) = st.pill_downloads();
+            if let Some(d) = active.first() {
+                f.gap(10.0);
+                f.add(28.0, |ui, r| {
+                    let prog = d.progress().unwrap_or(0.35);
+                    ui.p.ring(r.cx(), r.cy(), 12.0, 2.8, prog, c.accent, c.track);
+                    ui.p.icon(g::DOWNLOAD, r, 11.0, c.accent);
+                });
+                f.gap(9.0);
+                let title = if active.len() > 1 { format!("{} (+{})", d.name, active.len() - 1) } else { d.name.clone() };
+                let sub = super::downloads::status_line(&st.cfg.bar, d);
+                let w = f.sh.measure(&title, 13.0, 600, None).0.max(f.sh.measure(&sub, 11.5, 400, None).0).clamp(80.0, 220.0).ceil() + 2.0;
+                f.add(w, |ui, r| {
+                    ui.text(&title, rect(r.x, 7.0, r.w, 17.0), 13.0, 600, c.text);
+                    ui.text(&sub, rect(r.x, 24.0, r.w, 16.0), 11.5, 400, c.dim);
+                });
+                f.gap(14.0);
+            } else if let Some(d) = done.first() {
+                f.gap(12.0);
+                f.icon(g::CHECK, 15.0, c.good);
+                f.gap(8.0);
+                let title = if done.len() > 1 { format!("{} (+{})", tr("Download complete"), done.len() - 1) } else { d.name.clone() };
+                let sub = if done.len() > 1 { tr("Click to open Downloads") } else { tr("Download complete") };
+                let w = f.sh.measure(&title, 13.0, 600, None).0.max(f.sh.measure(&sub, 11.5, 400, None).0).clamp(80.0, 220.0).ceil() + 2.0;
+                f.add(w, |ui, r| {
+                    ui.text(&title, rect(r.x, 7.0, r.w, 17.0), 13.0, 600, c.text);
+                    ui.text(&sub, rect(r.x, 24.0, r.w, 16.0), 11.5, 400, c.good);
+                });
+                f.gap(14.0);
+            }
+        }
         Pill::Volume => {
             f.gap(16.0);
             let v = match &st.louder {
@@ -1606,6 +1653,20 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
         }
         Pill::Hint => sign(f, st.hint.as_ref().map_or(g::BELL, |h| h.glyph)),
         Pill::Shot => sign(f, g::CAMERA),
+        Pill::Download => {
+            let (active, done) = st.pill_downloads();
+            if let Some(d) = active.first() {
+                f.add(PILL_H, |ui, r| {
+                    let prog = d.progress().unwrap_or(0.35);
+                    ui.p.ring(r.cx(), r.cy(), 13.0, 2.8, prog, c.accent, c.track);
+                    ui.p.icon(g::DOWNLOAD, r, 12.0, c.accent);
+                });
+            } else if !done.is_empty() {
+                sign(f, g::CHECK);
+            } else {
+                sign(f, g::DOWNLOAD);
+            }
+        }
         Pill::Code => sign(f, g::KEY),
     }
 }
