@@ -978,6 +978,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// Whether the Home calendar stays expanded to the full month grid.
+    pub calendar_expanded: bool,
     pub focus_minutes: i64,
     /// The break that starts by itself afterwards; 0 for none.
     pub break_minutes: i64,
@@ -1279,6 +1281,7 @@ impl Default for Home {
             todo: true,
             notifications: true,
             calendar: true,
+            calendar_expanded: false,
             focus_minutes: 25,
             break_minutes: 0,
             timers: [5, 15],

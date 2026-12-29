@@ -1514,6 +1514,7 @@ mod tests {
             "search.hidden",
             "alerts.muted",
             "alerts.no_flash",
+            "home.calendar_expanded",
             "weather.town",
             "feeds.github",
             "feeds.calendars",

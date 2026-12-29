@@ -909,6 +909,7 @@ impl State {
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
+        let month = cfg.home.calendar_expanded;
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
@@ -1016,7 +1017,7 @@ impl State {
             timer: None,
             tab: Tab::Stash,
             day: Date::of(now),
-            month: false,
+            month,
             cal_level: CalLevel::Days,
             media_dismissed: None,
             drafts: Default::default(),

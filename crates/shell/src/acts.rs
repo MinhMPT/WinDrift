@@ -531,6 +531,7 @@ impl App {
                     CalLevel::Months => {
                         self.st.cal_level = CalLevel::Days;
                         self.st.month = true;
+                        self.set(|c| c.home.calendar_expanded = true);
                     }
                     CalLevel::Days => {}
                 }
@@ -549,6 +550,8 @@ impl App {
                 // The one for a to-do may have to leave.
                 self.set_field(None);
                 self.st.month ^= true;
+                let expanded = self.st.month;
+                self.set(move |c| c.home.calendar_expanded = expanded);
                 self.dirty |= topic::VIEW;
             }
             Act::EventDelete(i) => {
