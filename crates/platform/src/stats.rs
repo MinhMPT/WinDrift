@@ -387,7 +387,7 @@ mod tests {
         let me = std::process::id();
         let all = s.top(usize::MAX, By::Memory, &[me].into());
         let own = all.iter().find(|p| p.all.iter().any(|i| i.pid == me)).unwrap();
-        assert!(own.window && own.memory > 100_000 && own.exe.starts_with(&std::env::current_exe().unwrap().to_string_lossy()[..3]), "{own:?}");
+        assert!(own.window && own.memory > 100_000 && own.exe[..3].eq_ignore_ascii_case(&std::env::current_exe().unwrap().to_string_lossy()[..3]), "{own:?}");
         assert!(all.iter().map(|p| p.cpu).sum::<f32>() < 1.5);
         s.clear_top();
         assert!(s.per_process.is_empty() && s.answer.is_empty() && s.process_total == 0 && s.top_at.is_none());

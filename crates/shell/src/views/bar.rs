@@ -1031,10 +1031,11 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     if start != StartButton::Hidden || !st.cfg.general.win_key || tasks.is_empty() {
         f.add(SLOT, |ui, r| {
             let a = cell(r, edge, 36.0, 32.0);
+            let mark = Drawn::Mark(st.pal.accent, st.pal.dark);
             let draw = match start {
                 StartButton::Squares => Drawn::Squares,
-                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(Drawn::Mark, |b| Drawn::Icon(b, 1.0)),
-                _ => Drawn::Mark,
+                StartButton::Picture => st.cfg.bar.icons.get(START).and_then(|p| st.icon(p)).map_or(mark, |b| Drawn::Icon(b, 1.0)),
+                _ => mark,
             };
             ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw, badge: None, magnify: true });
             let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));

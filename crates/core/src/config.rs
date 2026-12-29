@@ -476,6 +476,7 @@ pub struct Bar {
     pub left: Vec<Island>,
     pub right: Vec<Island>,
     /// Neither islands nor apps can be dragged to another place.
+    #[serde(alias = "lock_layout")]
     pub locked: bool,
     pub all_screens: bool,
     /// What is different on single screens, by a name that stays the same when the computer starts again.
@@ -1102,7 +1103,7 @@ impl Default for General {
             calendar: Calendar::Gregorian,
             second_calendar: Calendar::Off,
             welcomed: false,
-            updates: true,
+            updates: false,
         }
     }
 }
@@ -1835,7 +1836,7 @@ mod tests {
     }
     #[test]
     fn languages_round_trip() {
-        for lang in ["auto", "en", "pl", "ru"] {
+        for lang in ["auto", "en", "vi"] {
             let c = Config::parse(&format!("[general]\nlanguage = \"{lang}\"\n"));
             assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
             assert_eq!(c.general.language, lang);

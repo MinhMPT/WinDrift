@@ -203,15 +203,15 @@ pub enum Drawn {
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
-    /// The mark of Start.
-    Mark,
+    /// The mark of Start, carrying active accent and dark-mode flag for live repainting.
+    Mark(Color, bool),
     /// The same as four plain squares.
     Squares,
 }
 impl Drawn {
     /// Whether it is the sign of Start, which turns while that is open.
     pub fn turns(&self) -> bool {
-        matches!(self, Drawn::Mark | Drawn::Squares)
+        matches!(self, Drawn::Mark(..) | Drawn::Squares)
     }
 }
 impl PartialEq for Drawn {
@@ -220,7 +220,8 @@ impl PartialEq for Drawn {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
-            (Drawn::Mark, Drawn::Mark) | (Drawn::Squares, Drawn::Squares) => true,
+            (Drawn::Mark(a, da), Drawn::Mark(b, db)) => a == b && da == db,
+            (Drawn::Squares, Drawn::Squares) => true,
             _ => false,
         }
     }
@@ -596,21 +597,38 @@ pub fn letter(p: &Painter, c: &Palette, name: &str, r: Rect) {
     p.text(&l, r, Ui::style(r.h * 0.5, 600, c.dim, Align::Center));
 }
 
+/// The sharp 4-pane WinDrift mark with a continuous diagonal accent gradient.
+pub fn paint_mark(p: &Painter, accent: Color, dark: bool, r: Rect) {
+    let side = r.w.min(r.h);
+    let b = r.center(side, side);
+    let gap = (side * 0.068).max(1.25);
+    let s = (side - gap) / 2.0;
+    let rad = (s * 0.09).max(0.8);
+    let stops = if dark {
+        [(0.0, accent.mix(Color::WHITE, 0.36)), (0.52, accent), (1.0, accent.mix(Color::BLACK, 0.24))]
+    } else {
+        [(0.0, accent.mix(Color::WHITE, 0.22)), (0.52, accent), (1.0, accent.mix(Color::BLACK, 0.30))]
+    };
+    for (cx, cy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        let pane = rect(b.x + cx * (s + gap), b.y + cy * (s + gap), s, s);
+        p.fill_linear_gradient(pane, rad, (b.x, b.y), (b.right(), b.bottom()), &stops);
+    }
+}
+
 pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
-        // Four drops around a point, or four squares; the same in every language.
-        Drawn::Mark | Drawn::Squares => {
+        Drawn::Mark(accent, dark) => {
+            let size = r.w.min(r.h) * 0.74;
+            paint_mark(p, *accent, *dark, r.center(size, size));
+        }
+        Drawn::Squares => {
             for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 let s = r.h * 0.285;
                 let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                let (round, colour) = match d {
-                    Drawn::Squares => (0.0, c.text),
-                    _ => (s * 0.38, if (dx * dy > 0.0) != p.mirrored() { c.accent } else { c.accent.mix(c.text, 0.55) }),
-                };
-                p.fill(q, round, colour);
+                p.fill(q, 0.0, c.text);
             }
         }
     }
