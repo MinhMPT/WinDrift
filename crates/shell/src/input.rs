@@ -506,15 +506,10 @@ impl App {
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
         win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
-        // Pointing chooses in the switcher only after the cursor has moved.
+        // Pointing over a window in Alt+Tab only reveals its hover/close affordance; never moves selection.
         if self.panel() == Some(&What::Switcher) && self.switch_cursor.is_none() {
             let over = spot.as_ref().and_then(|s| window_of(&s.act));
             if std::mem::replace(&mut self.st.pointed, over) != over {
-                self.dirty |= topic::VIEW;
-            }
-            let chosen = over.filter(|_| !self.st.cfg.switcher.by_click);
-            if let Some(i) = self.st.switch.iter().position(|x| Some(*x) == chosen).filter(|i| *i != self.st.selected) {
-                self.st.selected = i;
                 self.dirty |= topic::VIEW;
             }
         }

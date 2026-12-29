@@ -129,7 +129,7 @@ Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà s
    - `crates/platform/src/tray.rs`: dùng `should_post_taskbar_created` bỏ qua `known_hwnds` (từ `tray_cache.bin`), chính mình, và cửa sổ elevated khi chưa elevated; dùng `PostMessageW` bất đồng bộ thay `SendNotifyMessageW(HWND_BROADCAST, TaskbarButtonCreated, ...)`.
    - `tray::fallback_icon()` dùng `GetClassLongPtrW` + `ExtractIconExW` (tránh `WM_GETICON` đồng bộ trong `WM_COPYDATA`).
 4. **Alt+Tab**:
-   - `crates/core/src/config.rs`: `Switcher::default().by_click == true` (di chuột không tự nhảy khung chọn).
+   - `crates/core/src/config.rs`: `Switcher::default().by_click == true`, và `crates/shell/src/input.rs` **tuyệt đối không đổi `st.selected` khi hover** (kể cả nếu `config.toml` cũ có `by_click = false`) — hover chỉ cập nhật `st.pointed` để hiện nút `×` đóng cửa sổ và `s.glow = Some(16.0)`.
    - `crates/shell/src/surface.rs`: dùng `cx.motion.switcher_ring()` khi có live thumbnails.
    - `crates/shell/src/app.rs`: gọi `s.raise()` khi mở `What::Switcher` và giữ `RaiseGuard` giới hạn `ZOrder` bursts.
 5. **Start Menu & Search**:
