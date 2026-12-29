@@ -691,42 +691,63 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let shown = symbols(st);
             if !shown.is_empty() {
                 let words = status(st);
-                let alt = if shown.contains(&Symbol::Battery) {
-                    Act::Open(What::Menu(Menu::StatusBattery))
-                } else if shown.contains(&Symbol::Network) {
-                    Act::Open(What::Menu(Menu::StatusNetwork))
-                } else {
-                    Act::Open(What::Menu(Menu::Bar))
-                };
-                chunk_alt(f, tr("Quick settings"), words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Main)), alt, &mut |f| {
-                    for (n, s) in shown.iter().enumerate() {
-                        if n > 0 {
-                            f.gap(if matches!(shown[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
-                        }
-                        match (s, &st.battery) {
-                            (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
-                            (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
-                            // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
-                            (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
-                            (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
-                            (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
-                            (Symbol::Battery, Some(b)) => {
-                                f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
-                                let low = b.percent <= Status::LOW && !b.plugged;
-                                let number = match st.cfg.status.battery_percent {
-                                    Percentage::Always => true,
-                                    Percentage::Low => low,
-                                    Percentage::Never => false,
-                                };
-                                if number {
-                                    f.step(3.0);
-                                    f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
-                                }
-                            }
-                            _ => {}
-                        }
+                let whole_tip = words.join(" · ");
+                let mut grouped: Vec<Vec<Symbol>> = Vec::new();
+                for s in shown {
+                    let own = matches!(s, Symbol::Network | Symbol::Battery);
+                    if own || grouped.last().is_none_or(|g| matches!(g[0], Symbol::Network | Symbol::Battery)) {
+                        grouped.push(vec![s]);
+                    } else if let Some(last) = grouped.last_mut() {
+                        last.push(s);
                     }
-                });
+                }
+                for group in grouped {
+                    let (label, alt) = match group[0] {
+                        Symbol::Network => (tr("Network"), Act::Open(What::Menu(Menu::StatusNetwork))),
+                        Symbol::Battery => (tr("Battery"), Act::Open(What::Menu(Menu::StatusBattery))),
+                        _ => (tr("Quick settings"), Act::Open(What::Menu(Menu::Bar))),
+                    };
+                    let detail = match group[0] {
+                        Symbol::Network if st.net.flight => tr("Airplane mode").to_string(),
+                        Symbol::Network if st.net.name.is_empty() => tr("Not connected").to_string(),
+                        Symbol::Network => st.net.name.clone(),
+                        Symbol::Battery => st.battery.as_ref().map(|b| smooth_core::i18n::percent(b.percent) + comma() + &super::quick::battery(b)).unwrap_or_default(),
+                        _ => words.join(comma()),
+                    };
+                    let tip = match group[0] {
+                        Symbol::Network | Symbol::Battery if !detail.is_empty() => Some(detail.clone()),
+                        _ => Some(whole_tip.clone()),
+                    };
+                    chunk_alt(f, label, detail, tip, Act::Toggle(What::Quick(Quick::Main)), alt, &mut |f| {
+                        for (n, s) in group.iter().enumerate() {
+                            if n > 0 {
+                                f.gap(if matches!(group[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
+                            }
+                            match (s, &st.battery) {
+                                (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
+                                (Symbol::Camera, _) => f.icon(g::CAMERA, 13.0, c.good),
+                                // Wi-Fi can stay on in airplane mode, and then nothing else would tell.
+                                (Symbol::Network, _) if st.net.flight => f.icon(g::AIRPLANE, 15.0, c.text),
+                                (Symbol::Network, _) => f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim }),
+                                (Symbol::Sound, _) => f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text }),
+                                (Symbol::Battery, Some(b)) => {
+                                    f.icon(battery_glyph(b), 17.0, battery_color(b, &c, c.text));
+                                    let low = b.percent <= Status::LOW && !b.plugged;
+                                    let number = match st.cfg.status.battery_percent {
+                                        Percentage::Always => true,
+                                        Percentage::Low => low,
+                                        Percentage::Never => false,
+                                    };
+                                    if number {
+                                        f.step(3.0);
+                                        f.sized(&smooth_core::i18n::percent(b.percent), &percent(1.0), if f.down { 11.0 } else { 12.5 }, 400, c.dim);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                }
             }
             // All of a date in numbers is too long for an upright bar.
             let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
@@ -1128,20 +1149,37 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 line(format!("line:{key}"), icon.w, c.faint.alpha(c.faint.a * 0.6));
             } else if !t.windows.is_empty() && (alert || st.cfg.bar.marks != Marks::None) {
                 let lines = st.cfg.bar.marks == Marks::Lines;
-                let w = match t.windows.len() {
-                    _ if lines => icon.w * if on || alert { 1.0 } else { 0.6 },
-                    _ if on || alert => 16.0,
-                    1 => 4.0,
-                    _ => 9.0,
-                };
-                let col = if alert {
+                let count = t.windows.len();
+                let main = if alert {
                     c.warn
                 } else if on {
                     c.accent
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: mark(r, edge, edge.turn(r.center_point()).0 - w / 2.0, w), draw: Drawn::Dot(col), badge: None, magnify: false });
+                if lines || count <= 1 {
+                    let w = match count {
+                        _ if lines => icon.w * if on || alert { 1.0 } else { 0.6 },
+                        _ if on || alert => 14.0,
+                        _ => 4.5,
+                    };
+                    ui.out.sprites.push(Sprite { key: format!("dot:{key}"), r: mark(r, edge, edge.turn(r.center_point()).0 - w / 2.0, w), draw: Drawn::Dot(main), badge: None, magnify: false });
+                } else {
+                    let dots = count.min(3);
+                    let gap = 3.0;
+                    let first_w = if on || alert { 11.0 } else { 4.0 };
+                    let rest_w = 4.0;
+                    let rest_col = if on || alert { main.alpha(0.6) } else { main };
+                    let total = first_w + (dots - 1) as f32 * (rest_w + gap);
+                    let mut x = edge.turn(r.center_point()).0 - total / 2.0;
+                    for i in 0..dots {
+                        let w = if i == 0 { first_w } else { rest_w };
+                        let col = if i == 0 { main } else { rest_col };
+                        let sk = if i == 0 { format!("dot:{key}") } else { format!("dot:{key}:{i}") };
+                        ui.out.sprites.push(Sprite { key: sk, r: mark(r, edge, x, w), draw: Drawn::Dot(col), badge: None, magnify: false });
+                        x += w + gap;
+                    }
+                }
             }
         });
     }
