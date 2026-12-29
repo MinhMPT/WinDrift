@@ -469,10 +469,12 @@ pub struct Hit {
     pub icon: IconRef,
     pub act: Act,
     pub kind: &'static str,
+    /// Visual result group used for Windows 11-style Search sections.
+    pub group: smooth_core::search::SearchGroup,
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
-    /// Quick-access sub-pages or shortcuts shown in the detail pane.
-    pub quick: Vec<(char, &'static str, Act)>,
+    /// Quick-access sub-pages or app Jump List shortcuts shown in the detail pane.
+    pub quick: Vec<(char, String, Act)>,
     pub score: i32,
 }
 

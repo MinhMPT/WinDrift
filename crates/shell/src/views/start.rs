@@ -26,10 +26,10 @@ pub const ICON_SIZE: f32 = 40.0;
 pub const FOLDER_RADIUS: f32 = 11.5;
 const HEADER: f32 = 30.0;
 const FOLDER_COLS: usize = 4;
-pub const ROWS: usize = 7;
+pub const ROWS: usize = 10;
+const SEARCH_H: f32 = 720.0;
+const SEARCH_HEAD: f32 = 22.0;
 const ROW: f32 = 50.0;
-/// The card next to the results: its picture, names and button, and a line for everything else that can be done.
-const CARD: f32 = 198.0;
 const LINE: f32 = 34.0;
 /// What stands above the recent files and all apps.
 const HEADING: f32 = 34.0;
@@ -207,12 +207,12 @@ fn shown_height(st: &State) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
-        let best = if st.search_tab == smooth_core::search::SearchTab::All && !st.results.is_empty() { 22.0 } else { 0.0 };
-        let list = (st.results.len().min(ROWS) as f32 * ROW + best).max(CARD + 3.0 * LINE);
-        // Enough for any of them, so that it stays as it is while going through the list.
-        let list = st.results.iter().take(ROWS).map(|h| CARD + (h.more.len() + if h.quick.is_empty() { 0 } else { 1 + h.quick.len() }) as f32 * LINE).fold(list, f32::max);
-        let h = (PAD + 48.0 + 10.0 + 30.0 + 10.0 + list + 12.0 + 20.0 + PAD).min(620.0f32.min(ctx.h - 24.0));
-        return (800.0f32.min(ctx.w - 24.0), h);
+        let mut h = SEARCH_H.min(ctx.h - 24.0);
+        if st.cfg.search.start_at == StartAt::Middle && ctx.h >= 600.0 {
+            let top = crate::layout::middle(ctx, rest(st, ctx)).y;
+            h = h.min((ctx.h - top - 12.0).max(420.0));
+        }
+        return (820.0f32.min(ctx.w - 24.0), h);
     }
     rest(st, ctx)
 }
@@ -785,40 +785,53 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
-    let best_match = st.search_tab == smooth_core::search::SearchTab::All && !st.results.is_empty();
-    for (i, h) in st.results.iter().take(ROWS).enumerate() {
-        if i == 0 && best_match {
-            ui.text(tr("Best match"), a.cut_top(22.0).inset(4.0, 0.0), 11.5, 600, c.accent);
+    let secs = crate::search::sections(&st.results, st.search_tab);
+    let vis: Vec<usize> = secs.iter().flat_map(|s| s.items.iter().copied()).take(ROWS).collect();
+    let sel_real = vis.get(st.selected).copied().unwrap_or(0);
+    let mut vis_pos = 0usize;
+    'outer: for sec in &secs {
+        if vis_pos >= ROWS || a.h < SEARCH_HEAD + ROW {
+            break;
         }
-        let r = a.cut_top(ROW);
-        let q = r.inset(0.0, 1.5);
-        if i == 0 && best_match && st.selected != 0 {
-            ui.plate(q, 13.0, c.card);
-        }
-        if i == st.selected {
-            ui.out.ring = Some((q, 13.0));
-        }
-        let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(i));
-        s.role = Role::Radio(i == st.selected);
-        s.alt = match (&h.act, &h.icon) {
-            (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
-            (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
-            _ => Act::None,
-        };
-        let mut r = q.inset(10.0, 0.0);
-        ui.picture(&h.icon, r.cut_left(30.0).center(28.0, 28.0));
-        r.cut_left(12.0);
-        let w = ui.p.measure(h.kind, 11.5, 400) + 4.0;
-        ui.right(h.kind, r.cut_right(w), 11.5, 400, c.faint);
-        r.cut_right(8.0);
-        if h.sub.is_empty() {
-            ui.text(&h.title, r, 13.5, 600, c.text);
-        } else {
-            ui.text(&h.title, rect(r.x, r.y + 5.0, r.w, 20.0), 13.5, 600, c.text);
-            ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
+        let is_best = sec.group == smooth_core::search::SearchGroup::BestMatch;
+        ui.text(crate::search::group_label(sec.group), a.cut_top(SEARCH_HEAD).inset(4.0, 0.0), 11.5, 600, if is_best { c.accent } else { c.dim });
+        for &real_i in &sec.items {
+            if vis_pos >= ROWS || a.h < ROW {
+                break 'outer;
+            }
+            let Some(h) = st.results.get(real_i) else { continue };
+            let r = a.cut_top(ROW);
+            let q = r.inset(0.0, 1.5);
+            let chosen = vis_pos == st.selected;
+            if is_best && !chosen {
+                ui.plate(q, 13.0, c.card);
+            }
+            if chosen {
+                ui.out.ring = Some((q, 13.0));
+            }
+            let s = ui.spot(q, &format!("{}. {}", h.title, h.kind), 13.0, Act::Result(real_i));
+            s.role = Role::Radio(chosen);
+            s.alt = match (&h.act, &h.icon) {
+                (Act::Launch(id), _) => Act::Open(What::Menu(Menu::StartApp(id.clone()))),
+                (_, IconRef::File(p)) => Act::Open(What::Menu(Menu::File(p.clone()))),
+                _ => Act::None,
+            };
+            let mut r = q.inset(10.0, 0.0);
+            ui.picture(&h.icon, r.cut_left(30.0).center(28.0, 28.0));
+            r.cut_left(12.0);
+            let w = ui.p.measure(h.kind, 11.5, 400) + 4.0;
+            ui.right(h.kind, r.cut_right(w), 11.5, 400, c.faint);
+            r.cut_right(8.0);
+            if h.sub.is_empty() {
+                ui.text(&h.title, r, 13.5, 600, c.text);
+            } else {
+                ui.text(&h.title, rect(r.x, r.y + 5.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
+            }
+            vis_pos += 1;
         }
     }
-    let Some(h) = st.results.get(st.selected) else { return };
+    let Some(h) = st.results.get(sel_real) else { return };
     ui.card(side);
     side = side.inset(14.0, 16.0);
     let file = matches!(h.icon, IconRef::File(_));
@@ -831,7 +844,7 @@ fn results(ui: &mut Ui, mut a: Rect) {
     ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
-    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));
+    ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(sel_real));
     for (gl, l, act) in &h.more {
         if side.h < LINE {
             break;

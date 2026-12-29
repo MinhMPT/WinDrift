@@ -1581,7 +1581,7 @@ impl App {
             // The letters stand in rows, other menus are read down.
             VK_UP | VK_DOWN if menu && !letters => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
-                let n = self.st.results.len().min(crate::views::start::ROWS);
+                let n = crate::search::visible_indices(&self.st.results, self.st.search_tab).len().min(crate::views::start::ROWS);
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
                     self.dirty |= topic::SEARCH;
@@ -1590,7 +1590,8 @@ impl App {
             }
             VK_RETURN if self.focus.is_none() => {
                 if searching {
-                    let hit = self.st.results.get(self.st.selected).cloned();
+                    let real = crate::search::visible_indices(&self.st.results, self.st.search_tab).get(self.st.selected).copied();
+                    let hit = real.and_then(|i| self.st.results.get(i).cloned());
                     if let Some(h) = hit {
                         self.chose(&h);
                         let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_))).map(|m| m.2.clone());

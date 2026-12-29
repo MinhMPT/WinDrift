@@ -1081,3 +1081,6 @@ WinDrift Settings = Cài đặt WinDrift
 Recommended = Đề xuất
 Category = Danh mục
 View: = Hiển thị:
+Folders = Thư mục
+Commands = Lệnh
+Open windows = Cửa sổ đang mở

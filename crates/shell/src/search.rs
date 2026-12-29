@@ -81,8 +81,8 @@ pub fn tool(name: &str) -> Option<(char, &'static str, Act)> {
     Some((*glyph, tr(name), Act::Url(to)))
 }
 
-fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, act: Act, score: i32) -> Hit {
-    Hit { title: title.into(), sub: sub.into(), icon, act, kind, more: vec![], quick: vec![], score }
+fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, group: search::SearchGroup, act: Act, score: i32) -> Hit {
+    Hit { title: title.into(), sub: sub.into(), icon, act, kind, group, more: vec![], quick: vec![], score }
 }
 
 fn supports_admin(target: &str) -> bool {
@@ -90,9 +90,9 @@ fn supports_admin(target: &str) -> bool {
     low.ends_with(".msc") || matches!(low.as_str(), "cmd.exe" | "powershell.exe" | "regedit.exe" | "resmon.exe" | "msconfig.exe" | "cleanmgr.exe" | "taskmgr.exe")
 }
 
-fn quick_access(name: &str) -> Vec<(char, &'static str, Act)> {
-    let url = |gl: char, label: &'static str, to: &'static str| (gl, tr(label), Act::Url(to.into()));
-    let page = |gl: char, label: &'static str, p: Page| (gl, tr(label), Act::Open(What::Settings(p)));
+fn quick_access(name: &str) -> Vec<(char, String, Act)> {
+    let url = |gl: char, label: &'static str, to: &'static str| (gl, tr(label).to_string(), Act::Url(to.into()));
+    let page = |gl: char, label: &'static str, p: Page| (gl, tr(label).to_string(), Act::Open(What::Settings(p)));
     match name {
         "Settings" => vec![
             url(g::SCREEN, "Display", "ms-settings:display"),
@@ -117,11 +117,33 @@ fn quick_access(name: &str) -> Vec<(char, &'static str, Act)> {
     }
 }
 
+fn app_quick_jumps(st: &State, id: &str) -> Vec<(char, String, Act)> {
+    if !st.cfg.bar.jumps || id.starts_with("steam:") {
+        return vec![];
+    }
+    let groups = smooth_platform::jumps::read(id);
+    let mut out = vec![];
+    for group in smooth_core::jumps::fit(&groups, 5, &["New window", tr("New window")]) {
+        let glyph = if group.title.is_empty() { g::RIGHT } else { g::CLOCK };
+        for j in group.jumps {
+            if out.len() >= 5 {
+                return out;
+            }
+            let act = if j.exe.is_empty() { Act::Document(id.into(), j.args) } else { Act::Jump(j.exe, j.args) };
+            out.push((glyph, j.label, act));
+        }
+    }
+    out
+}
+
 fn app_hit(st: &State, app: &App, score: i32) -> Hit {
     let id = app.id.as_str();
     let game = id.starts_with("steam:");
-    let mut h = hit(&app.name, "", IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, Act::Launch(id.into()), score);
+    let mut h = hit(&app.name, "", IconRef::App(id.into()), if game { tr("Game") } else { tr("App") }, search::SearchGroup::Apps, Act::Launch(id.into()), score);
     h.more = app_actions(st, id, Some(app)).concat();
+    if score >= 700 {
+        h.quick = app_quick_jumps(st, id);
+    }
     h
 }
 /// Where the program of an app is.
@@ -189,13 +211,15 @@ pub fn pins_changed(st: &mut State) {
 pub fn file_hit(query: &str, f: &smooth_platform::files::Hit, now: i64) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     let score = search::score_file(query, &f.name, f.folder, f.modified, now).unwrap_or(60);
-    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), score);
+    let grp = if f.folder { search::SearchGroup::Folders } else { search::SearchGroup::Documents };
+    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, grp, Act::Url(f.path.clone()), score);
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
     h
 }
 
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
 pub fn results(st: &State, query: &str) -> Vec<Hit> {
+    use search::SearchGroup;
     let q = query.trim();
     if q.is_empty() {
         return vec![];
@@ -209,26 +233,26 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             quickadd::Sum::Day(d) => (smooth_core::i18n::capital(&st.long_date(d)), d.key(), d.key()),
             quickadd::Sum::Days(n) => (smooth_core::i18n::plural(n, "day", "days"), q.to_string(), n.to_string()),
         };
-        v.push(hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), Act::Copy(copy), 1000));
+        v.push(hit(&title, &sub, IconRef::Glyph(g::CALENDAR), tr("Result"), SearchGroup::Commands, Act::Copy(copy), 1000));
     } else if let Some(x) = calc::eval(q, comma, smooth_platform::util::thousand_points()) {
         let s = calc::show(x, comma);
-        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), Act::Copy(s.replace(' ', "")), 1000));
+        v.push(hit(&s, q, IconRef::Glyph(g::CALC), tr("Result"), SearchGroup::Commands, Act::Copy(s.replace(' ', "")), 1000));
     }
     let words: Vec<&str> = q.split_whitespace().collect();
     if let Some(s) = quickadd::timer(q) {
-        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), Act::Timer(s), 990));
+        v.push(hit(&format!("{} {}", tr("Timer"), smooth_core::i18n::exact(s)), "", IconRef::Glyph(g::TIMER), tr("Command"), SearchGroup::Commands, Act::Timer(s), 990));
     }
     if let Some((name, url)) = search::shortcut(q) {
-        v.push(hit(&pair(name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 950));
+        v.push(hit(&pair(name, words[1..].join(" ")), "", IconRef::Glyph(g::GLOBE), tr("Web"), SearchGroup::Web, Act::Url(url), 950));
     }
     if let Some(p) = search::expand_env_path(q) {
         let icon = IconRef::File(p.clone());
         let label = std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone());
-        let mut h = hit(&label, &p, icon, tr("Folder"), Act::Url(p.clone()), 960);
+        let mut h = hit(&label, &p, icon, tr("Folder"), SearchGroup::Folders, Act::Url(p.clone()), 960);
         h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone())), (g::COPY, tr("Copy the path"), Act::Copy(p))];
         v.push(h);
     } else if search::is_windows_uri(q) {
-        v.push(hit(q, tr("Windows settings"), IconRef::Glyph(g::SETTINGS), tr("Settings"), Act::Url(q.to_string()), 960));
+        v.push(hit(q, tr("Windows settings"), IconRef::Glyph(g::SETTINGS), tr("Settings"), SearchGroup::Settings, Act::Url(q.to_string()), 960));
     }
     let other = search::other_layout(q);
     // Typed in the other layout by mistake. What was typed right comes first.
@@ -270,7 +294,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         // Nobody wants the computer to restart because of a slip in "reset".
         let found = |name: &str| if matches!(act, Act::Session(_)) { search::score_exact(q, name) } else { score(name) };
         if let Some(s) = found(tr(name)).max(found(name)) {
-            let mut h = hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), act, s - 30);
+            let mut h = hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), SearchGroup::Commands, act, s - 30);
             if name == "WinDrift Settings" {
                 h.quick = quick_access("WinDrift Settings");
             } else if name == "Task Manager" {
@@ -288,16 +312,23 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             let enough = 230 * q.split_whitespace().count() as i32;
             let called = [*also, tr(also)].into_iter().flat_map(|w| w.split(", ")).filter_map(|w| search::score_exact(q, w)).max().filter(|s| *s > enough);
             let file = tool.then(|| search::program_score(q, url)).flatten();
-            search::score(q, tr(name)).max(search::score(q, name)).max(called.map(|s| s - 25)).max(file)
+            let title = search::score(q, tr(name)).max(search::score(q, name));
+            let exact = search::plain(q) == search::plain(name) || search::plain(q) == search::plain(tr(name));
+            let title_boost = if !tool && exact { title.map(|s| s + 120) } else { title };
+            title_boost.max(called.map(|s| s - 25)).max(file)
         };
         let Some(s) = found(q).max(bare.and_then(found)).max(mistaken(tr(name))).max(mistaken(name)) else { continue };
         // Windows has some of its tools among its apps.
         if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
             continue;
         }
-        let (sub, kind, to) = if tool { (*url, tr("App"), smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), url.to_string()) };
-        let boost = if *url == "ms-settings:" { 40 } else { -45 };
-        let mut h = hit(tr(name), sub, IconRef::Glyph(*glyph), kind, Act::Url(to.clone()), s + boost + habit(url));
+        let (sub, kind, grp, to) = if tool {
+            (*url, tr("App"), SearchGroup::Settings, smooth_platform::util::system(url))
+        } else {
+            (tr("Windows settings"), tr("Settings"), SearchGroup::Settings, url.to_string())
+        };
+        let boost = if *url == "ms-settings:" { 40 } else if tool { -45 } else { 0 };
+        let mut h = hit(tr(name), sub, IconRef::Glyph(*glyph), kind, grp, Act::Url(to.clone()), s + boost + habit(url));
         if tool && supports_admin(url) {
             h.more.push((g::SHIELD, tr("Run as administrator"), Act::Admin(to)));
         }
@@ -308,20 +339,107 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if q.chars().count() >= 3 {
             if let Some(s) = search::score_exact(q, &w.title).max(mistaken(&w.title)).filter(|s| *s > 100) {
                 let id = st.owner.get(&w.hwnd).cloned().unwrap_or_default();
-                v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), Act::Window(w.hwnd), s - 70));
+                v.push(hit(&w.title, &st.app_name(&id), IconRef::App(id), tr("Open window"), SearchGroup::Windows, Act::Window(w.hwnd), s - 70));
             }
         }
     }
     if let Some(u) = search::as_url(q) {
-        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
+        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), SearchGroup::Web, Act::Url(u), 940));
     }
     let (name, url) = st.cfg.search.web(q);
-    v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(url), 40));
+    v.push(hit(q, &tr("Search with {}").replace("{}", name), IconRef::Glyph(g::GLOBE), tr("Web"), SearchGroup::Web, Act::Url(url), 40));
     if st.search_tab != search::SearchTab::All {
         v.retain(|h| in_tab(st.search_tab, h));
     }
     sort(&mut v);
     v
+}
+
+/// A named section of results for the grouped Windows 11-style Start search view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchSection {
+    pub group: search::SearchGroup,
+    pub items: Vec<usize>,
+}
+
+/// Group sorted `results` into sections matching the selected `SearchTab`.
+pub fn sections(results: &[Hit], tab: search::SearchTab) -> Vec<SearchSection> {
+    use search::{SearchGroup, SearchTab};
+    if results.is_empty() {
+        return vec![];
+    }
+    let mut out = Vec::new();
+    match tab {
+        SearchTab::All => {
+            let mut skip = None;
+            if results[0].score >= 150 && !(results[0].group == SearchGroup::Web && results[0].score <= 40) {
+                out.push(SearchSection { group: SearchGroup::BestMatch, items: vec![0] });
+                skip = Some(0);
+            }
+            let mut total = out.iter().map(|s| s.items.len()).sum::<usize>();
+            for grp in [SearchGroup::Settings, SearchGroup::Apps, SearchGroup::Documents, SearchGroup::Folders, SearchGroup::Commands, SearchGroup::Windows, SearchGroup::Web] {
+                if total >= 30 {
+                    break;
+                }
+                let cap = 6.min(30 - total);
+                let items: Vec<usize> = results.iter().enumerate().filter(|(i, h)| Some(*i) != skip && h.group == grp).map(|(i, _)| i).take(cap).collect();
+                if !items.is_empty() {
+                    total += items.len();
+                    out.push(SearchSection { group: grp, items });
+                }
+            }
+        }
+        SearchTab::Apps => {
+            for (grp, cap) in [(SearchGroup::Apps, 20), (SearchGroup::Windows, 10)] {
+                let items: Vec<usize> = results.iter().enumerate().filter(|(_, h)| h.group == grp).map(|(i, _)| i).take(cap).collect();
+                if !items.is_empty() {
+                    out.push(SearchSection { group: grp, items });
+                }
+            }
+        }
+        SearchTab::Documents => {
+            for (grp, cap) in [(SearchGroup::Documents, 18), (SearchGroup::Folders, 12)] {
+                let items: Vec<usize> = results.iter().enumerate().filter(|(_, h)| h.group == grp).map(|(i, _)| i).take(cap).collect();
+                if !items.is_empty() {
+                    out.push(SearchSection { group: grp, items });
+                }
+            }
+        }
+        SearchTab::Settings => {
+            for (grp, cap) in [(SearchGroup::Settings, 20), (SearchGroup::Commands, 10)] {
+                let items: Vec<usize> = results.iter().enumerate().filter(|(_, h)| h.group == grp).map(|(i, _)| i).take(cap).collect();
+                if !items.is_empty() {
+                    out.push(SearchSection { group: grp, items });
+                }
+            }
+        }
+        SearchTab::Web => {
+            let items: Vec<usize> = results.iter().enumerate().filter(|(_, h)| h.group == SearchGroup::Web).map(|(i, _)| i).take(15).collect();
+            if !items.is_empty() {
+                out.push(SearchSection { group: SearchGroup::Web, items });
+            }
+        }
+    }
+    out
+}
+
+/// Flattened real indices into `results` in visual display order for the active tab.
+pub fn visible_indices(results: &[Hit], tab: search::SearchTab) -> Vec<usize> {
+    sections(results, tab).into_iter().flat_map(|s| s.items).collect()
+}
+
+pub fn group_label(grp: search::SearchGroup) -> &'static str {
+    use search::SearchGroup;
+    match grp {
+        SearchGroup::BestMatch => tr("Best match"),
+        SearchGroup::Apps => tr("Apps"),
+        SearchGroup::Documents => tr("Documents"),
+        SearchGroup::Folders => tr("Folders"),
+        SearchGroup::Settings => tr("Settings"),
+        SearchGroup::Commands => tr("Commands"),
+        SearchGroup::Windows => tr("Open windows"),
+        SearchGroup::Web => tr("Web"),
+    }
 }
 fn in_tab(tab: search::SearchTab, h: &Hit) -> bool {
     use search::SearchTab;
@@ -589,7 +707,7 @@ mod tests {
         let s = results(&st, "settings");
         assert_eq!(s[0].title, "Settings");
         assert!(matches!(&s[0].act, Act::Url(u) if u == "ms-settings:"));
-        assert!(s[0].quick.iter().any(|(_, l, _)| *l == "Display"));
+        assert!(s[0].quick.iter().any(|(_, l, _)| l == "Display"));
         let wd = results(&st, "windrift");
         assert!(wd.iter().any(|h| h.title == "WinDrift Settings" && matches!(h.act, Act::Open(What::Settings(Page::General)))));
         let dev = results(&st, "devmgmt.msc");
@@ -598,5 +716,24 @@ mod tests {
         let old = file_hit("notes", &smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\old\notes.txt".into(), folder: false, size: Some(10), modified: Some(now - 90 * 86_400) }, now);
         let fresh = file_hit("notes", &smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\new\notes.txt".into(), folder: false, size: Some(10), modified: Some(now - 3600) }, now);
         assert!(fresh.score > old.score);
+    }
+    #[test]
+    fn settings_outrank_apps_and_group_sections_match_win11() {
+        let mut st = state();
+        st.apps.push(App { id: "sound_app".into(), name: "Sound".into(), ..Default::default() });
+        let res = results(&st, "sound");
+        assert_eq!(res[0].group, search::SearchGroup::Settings);
+        assert_eq!(res[0].title, "Sound");
+        assert!(!res[0].quick.is_empty());
+        let secs = sections(&res, search::SearchTab::All);
+        assert_eq!(secs[0].group, search::SearchGroup::BestMatch);
+        let sp = secs.iter().position(|s| s.group == search::SearchGroup::Settings);
+        let ap = secs.iter().position(|s| s.group == search::SearchGroup::Apps);
+        if let (Some(sp), Some(ap)) = (sp, ap) {
+            assert!(sp < ap);
+        }
+        let vis = visible_indices(&res, search::SearchTab::All);
+        assert!(!vis.is_empty());
+        assert_eq!(vis[0], 0);
     }
 }
