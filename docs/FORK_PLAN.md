@@ -113,6 +113,40 @@ Phần này ghi lại toàn bộ khác biệt về **tương thích `config.toml
 
 ---
 
+### 4.1. Danh sách bắt buộc kiểm tra khi merge upstream (Regression Checklist)
+
+Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà soát lại đủ các điểm dưới đây để không bị mất bản vá cũ:
+
+1. **Elevated `--key-hook` (phím `Win` / `Alt+Tab` / Focus trên app Admin)**:
+   - `crates/platform/src/keys.rs`: `start_with_options(post, elevated, allow_uac, status)` phải hỗ trợ `allow_uac = true` kèm cờ `UAC_DECLINED` (không hardcode `false`, để khi task `\WinDriftKeyHook` chưa có hoặc trỏ sang exe cũ sẽ đăng ký lại 1 lần duy nhất).
+   - `crates/shell/src/app.rs::take_keys()`: gọi `keys::start_with_options(..., !self.run.hands_off && g.elevated_keys, true, ...)` và gọi `keys::stop_elevated()` khi `!g.elevated_keys`.
+   - `crates/shell/src/win.rs::focus(h)`: gọi `smooth_platform::keys::focus_window(h)` trước fallback `util::foreground` / `SetFocus`.
+   - `crates/platform/src/wins.rs::activate(h)` & `minimize(h)`: chuyển tiếp qua `keys::activate_window(h)` và `keys::minimize_window(h)` khi cần vượt UIPI.
+   - Đồng bộ `SetSwitching` & `sync_switching_from_key` giữa main và helper.
+2. **Cửa sổ trong suốt / click-through (TaskbarHero)**:
+   - `crates/platform/src/wins.rs::on_taskbar()`: **không** ẩn `WS_EX_LAYERED | WS_EX_TRANSPARENT` vào `Aside::ClickThrough` — chỉ `overlay_style()` mới loại trừ chúng khỏi phát hiện fullscreen game.
+3. **Tray Host chống deadlock `TaskbarCreated` / `TaskbarButtonCreated` (`ctdozlite`)**:
+   - `crates/platform/src/tray.rs`: dùng `should_post_taskbar_created` bỏ qua `known_hwnds` (từ `tray_cache.bin`), chính mình, và cửa sổ elevated khi chưa elevated; dùng `PostMessageW` bất đồng bộ thay `SendNotifyMessageW(HWND_BROADCAST, TaskbarButtonCreated, ...)`.
+   - `tray::fallback_icon()` dùng `GetClassLongPtrW` + `ExtractIconExW` (tránh `WM_GETICON` đồng bộ trong `WM_COPYDATA`).
+4. **Alt+Tab**:
+   - `crates/core/src/config.rs`: `Switcher::default().by_click == true` (di chuột không tự nhảy khung chọn).
+   - `crates/shell/src/surface.rs`: dùng `cx.motion.switcher_ring()` khi có live thumbnails.
+   - `crates/shell/src/app.rs`: gọi `s.raise()` khi mở `What::Switcher` và giữ `RaiseGuard` giới hạn `ZOrder` bursts.
+5. **Start Menu & Search**:
+   - `crates/platform/src/apps.rs` (`App.shortcut`) & `crates/shell/src/search.rs` (`start_place`): chuột phải *Open file location* mở trực tiếp file `.lnk`.
+   - `crates/shell/src/overlay.rs`: gọi `s.page.turn(...)` ở cả nhánh `Some` và `None` để nút Start xoay 90° ngay cả khi surface vừa tạo.
+   - `StartStyle::Win11`: lưới Category Cards 4 cột + DirectComposition `Modal` (`ModalSpec`, `Place::ModalChrome`/`ModalBody`/`ModalScrim`, `category_open`/`category_close`, UIA 3-bit).
+   - Search menu: rộng bằng đúng Start menu (`rest(st, ctx).0`), cao hơn Start menu `48px` (clamped `ctx.h - 24.0` và neo vị trí khi `StartAt::Middle`), phân nhóm `SearchGroup`, Settings-first (exact match), `WinDrift Settings`, Jump Lists, `score_file` recency.
+   - `crates/platform/src/util.rs`: `normalize_shell_target()` (`.cpl` → `control.exe`, `.msc` → `mmc.exe`).
+6. **Home Panel & Thông báo**:
+   - Ghi nhớ trạng thái mở rộng lịch trong `config.toml` (`home.calendar_expanded`).
+   - Nút `Clear everything` / `Show everything` cố định phía trên danh sách cuộn; `LIST_EXPANDED = 250.0`.
+   - `media::Cmd::Pause` rõ ràng khi bấm `×` thẻ nhạc; `App::chime` với `SOUND_COOLDOWN`; `NonRudeHWND` trên overlay; `restore_windows_banners()` đủ ở `guard.rs`, `install.rs`, `main.rs`.
+7. **Tương thích `config.toml` cũ (`v0.6.2`)**:
+   - Giữ migration `general.size`, `bar.pill_mode` (`AtRest::Icon`), `bar.pill_media`, `bar.hover_speed`, `search.apps_view`, `bar.locked` chỉ khóa island (vẫn kéo thả được icon app), kèm test `loads_v062_config_without_losing_settings`.
+
+---
+
 ## 5. Quy trình so sánh & merge khi upstream Smooth cập nhật
 
 1. `git fetch upstream --tags`

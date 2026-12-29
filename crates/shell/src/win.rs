@@ -695,9 +695,11 @@ pub fn release_cursor() {
 }
 /// Take the keyboard.
 pub fn focus(h: isize) {
-    unsafe {
-        smooth_platform::util::foreground(hwnd(h));
-        let _ = SetFocus(Some(hwnd(h)));
+    if !smooth_platform::keys::focus_window(h) {
+        unsafe {
+            smooth_platform::util::foreground(hwnd(h));
+            let _ = SetFocus(Some(hwnd(h)));
+        }
     }
 }
 #[implement(IFrameworkInputPaneHandler)]

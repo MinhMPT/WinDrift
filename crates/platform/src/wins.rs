@@ -134,7 +134,9 @@ fn on_taskbar(h: HWND, away: impl FnOnce() -> bool) -> Option<Option<Aside>> {
         }
         // Apps may ask the taskbar to leave a window out (`ITaskbarList::DeleteTab`), and the mark for it may stay behind.
         let asked = !GetPropW(h, w!("ITaskList_Deleted")).is_invalid();
-        Some(if asked { Some(Aside::Asked) } else { click_through(ex).then_some(Aside::ClickThrough) })
+        // Click-through (`WS_EX_LAYERED | WS_EX_TRANSPARENT`) is NOT rejected here (desktop overlay apps/games like
+        // TaskBarHero use it while expecting a taskbar/Alt+Tab entry); `overlay_style()` still excludes it from fullscreen detection.
+        Some(asked.then_some(Aside::Asked))
     }
 }
 
@@ -303,6 +305,9 @@ pub fn is_consent(h: isize) -> bool {
     minimized(h) && class(hwnd(h)) == "Credential Dialog Xaml Host"
 }
 pub fn activate(h: isize) {
+    if crate::keys::activate_window(h) {
+        return;
+    }
     unsafe {
         let w = hwnd(h);
         // Windows refuses this for programs that run as administrator, but lets us switch to them,
@@ -465,8 +470,9 @@ pub fn peek(target: Option<(isize, isize)>) -> bool {
 
 pub fn minimize(h: isize) {
     unsafe {
-        // A program that runs as administrator does not take this from us, but it does take the command of its own menu.
-        if !ShowWindowAsync(hwnd(h), SW_MINIMIZE).as_bool() {
+        // A program that runs as administrator does not take this from us; ask the elevated helper first,
+        // then fall back to the command of its own menu.
+        if !ShowWindowAsync(hwnd(h), SW_MINIMIZE).as_bool() && !crate::keys::minimize_window(h) {
             let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
         }
     }
@@ -1087,7 +1093,7 @@ mod tests {
             RemovePropW(plain, mark).unwrap();
             assert_eq!(on_taskbar(plain, || false), Some(None));
             let glass = window(WS_EX_APPWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT);
-            assert_eq!(on_taskbar(glass, || false), Some(Some(Aside::ClickThrough)));
+            assert_eq!(on_taskbar(glass, || false), Some(None), "click-through overlay apps like TaskBarHero stay visible");
             let tool = window(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
             SetPropW(tool, mark, Some(HANDLE(1 as _))).unwrap();
             assert_eq!(on_taskbar(tool, || false), None, "a helper, and nobody is asked about it");

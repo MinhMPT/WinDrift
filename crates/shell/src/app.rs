@@ -2348,10 +2348,14 @@ impl App {
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
         if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
-            keys::start_with(self.link.post(Msg::Key), g.elevated_keys, Some(self.link.post(Msg::ElevatedKeys)));
+            let elevated = !self.run.hands_off && g.elevated_keys;
+            keys::start_with_options(self.link.post(Msg::Key), elevated, true, Some(self.link.post(Msg::ElevatedKeys)));
             keys::sync_flags();
         } else {
             keys::stop();
+        }
+        if !g.elevated_keys {
+            keys::stop_elevated();
         }
     }
     /// Raise bars/panels above foreign pinned-on-top windows in the same Z-order band,

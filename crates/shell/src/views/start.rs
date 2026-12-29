@@ -27,7 +27,6 @@ pub const FOLDER_RADIUS: f32 = 11.5;
 const HEADER: f32 = 30.0;
 const FOLDER_COLS: usize = 4;
 pub const ROWS: usize = 10;
-const SEARCH_H: f32 = 720.0;
 const SEARCH_HEAD: f32 = 22.0;
 const ROW: f32 = 50.0;
 const LINE: f32 = 34.0;
@@ -207,12 +206,13 @@ fn shown_height(st: &State) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
-        let mut h = SEARCH_H.min(ctx.h - 24.0);
+        let (sw, sh) = rest(st, ctx);
+        let mut h = (sh + 48.0).min(ctx.h - 24.0);
         if st.cfg.search.start_at == StartAt::Middle && ctx.h >= 600.0 {
-            let top = crate::layout::middle(ctx, rest(st, ctx)).y;
+            let top = crate::layout::middle(ctx, (sw, sh)).y;
             h = h.min((ctx.h - top - 12.0).max(420.0));
         }
-        return (820.0f32.min(ctx.w - 24.0), h);
+        return (sw, h);
     }
     rest(st, ctx)
 }

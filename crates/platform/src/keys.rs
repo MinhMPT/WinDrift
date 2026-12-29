@@ -419,6 +419,7 @@ static WANT_ACTIVE: AtomicBool = AtomicBool::new(false);
 static WANT_ELEVATED: AtomicBool = AtomicBool::new(false);
 static HELPER_ELEVATED: AtomicBool = AtomicBool::new(false);
 static RETRY_USED: AtomicBool = AtomicBool::new(false);
+static UAC_DECLINED: AtomicBool = AtomicBool::new(false);
 
 fn bridge_slot() -> &'static Mutex<Option<Bridge>> {
     static BRIDGE: OnceLock<Mutex<Option<Bridge>>> = OnceLock::new();
@@ -854,6 +855,8 @@ fn launch_bridge(post: Post<Key>, allow_uac: bool, status: Option<Post<bool>>) {
         }
         if was_connected && WANT_ELEVATED.load(Relaxed) && !RETRY_USED.swap(true, Relaxed) {
             launch_bridge(post_disc.clone(), false, status_disc.clone());
+        } else if !was_connected && allow_uac {
+            UAC_DECLINED.store(true, Relaxed);
         }
     };
     if let Some(bridge) = key_hook::spawn_bridge(base, allow_uac, on_ready, on_key, on_snip, on_disconnect) {
@@ -862,14 +865,15 @@ fn launch_bridge(post: Post<Key>, allow_uac: bool, status: Option<Post<bool>>) {
         }
     }
 }
-/// Install the hook (and optionally launch the elevated helper silently if its scheduled task exists).
-pub fn start_with(post: Post<Key>, elevated: bool, status: Option<Post<bool>>) {
+/// Install the hook, and optionally start the elevated helper (prompting UAC once if `allow_uac` is true
+/// and the scheduled task is missing or points at a different executable).
+pub fn start_with_options(post: Post<Key>, elevated: bool, allow_uac: bool, status: Option<Post<bool>>) {
     WANT_ACTIVE.store(true, Relaxed);
     WANT_ELEVATED.store(elevated, Relaxed);
     if elevated && !crate::wins::elevated(std::process::id()) {
         if !HELPER_ELEVATED.load(Relaxed) {
             start_local(post.clone());
-            launch_bridge(post, false, status);
+            launch_bridge(post, allow_uac && !UAC_DECLINED.load(Relaxed), status);
         } else {
             sync_flags();
         }
@@ -882,6 +886,7 @@ pub fn start_with(post: Post<Key>, elevated: bool, status: Option<Post<bool>>) {
 pub fn enable_elevated(post: Post<Key>, status: Option<Post<bool>>) {
     WANT_ELEVATED.store(true, Relaxed);
     RETRY_USED.store(false, Relaxed);
+    UAC_DECLINED.store(false, Relaxed);
     if crate::wins::elevated(std::process::id()) {
         if let Some(s) = status {
             s(true);
