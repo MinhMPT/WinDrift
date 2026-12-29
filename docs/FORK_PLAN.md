@@ -67,7 +67,7 @@ Phần này ghi lại toàn bộ khác biệt về **tương thích `config.toml
 - [x] **Nút `×` trên thẻ Media (`Act::MediaDismiss`)**:
   - Đã thêm `media::Cmd::Pause` rõ ràng (không tự resume session đang pause).
   - Tự động hiện lại khi chuyển bài/nguồn mới, `playing && elapsed >= 600ms`, hoặc quay lại đúng cửa sổ đang phát sau `1200ms` grace period.
-- [x] **Lịch 3 cấp (`Days → Months → Years`)**: Chọn tháng ở cấp `Months` tự bật `st.month = true` để mở lưới đầy đủ cả tháng.
+- [x] **Lịch 3 cấp (`Days → Months → Years`)**: Chọn tháng ở cấp `Months` tự bật `st.month = true` để mở lưới đầy đủ cả tháng **và ghi nhớ trạng thái mở rộng/thu gọn trong `config.toml` (`home.calendar_expanded`)**.
 
 ### P2 — Thông báo, Âm thanh & Chế độ `only_windrift` — **Hoàn thành (`50d388a`)**
 
@@ -87,21 +87,23 @@ Phần này ghi lại toàn bộ khác biệt về **tương thích `config.toml
 ### P4 — Start Menu 25H2, Category & Frecency — **Hoàn thành (`22e06ff`)**
 
 - [x] **Tùy chọn `StartStyle { Smooth, Win11 }` & menu chuyển nhanh `View: Categories / Grid / List`** ngay trong Start menu (`Menu::StartView`).
-- [x] **Category & Subfolder**: Đã thêm spring `category_open()` / `category_close()` / `switcher_ring()` trong `crates/motion/src/lib.rs`. Riêng phần mở Category/Subfolder hiện dùng **mở rộng inline nhẹ nhàng ngay trong `views/start.rs`** (thay vì thêm lớp DirectComposition `Modal` riêng biệt) để giữ kiến trúc đơn giản và ít lỗi Z-order.
-- [x] **Thu gọn thư mục con `.lnk` (`start_cat::collapse_folders`)** thành expandable folder tiles (click để mở/đóng qua `Act::AppFolder`).
+- [x] **Category & Subfolder Modal trên DirectComposition**: Đã khôi phục đầy đủ `ModalSpec`, `Place::ModalChrome` / `Place::ModalBody` / `Place::ModalScrim`, `struct Modal` với spring `category_open()` / `category_close()` phóng từ `start_origin` dưới nền scrim mờ (tách riêng `start_category`/`start_cat_folder` khỏi `start_folder` của Pinned Folders), lưới **Category Cards 4 cột kiểu Windows 11 25H2** (ô thứ 4 thu nhỏ `2×2`, nền đồng bộ `c.card`), và hỗ trợ UIA 3-bit đầy đủ.
+- [x] **Thu gọn thư mục con `.lnk` (`start_cat::collapse_folders`)** thành expandable folder tiles và hành động **Open file location** ưu tiên mở trực tiếp file shortcut `.lnk` (`App.shortcut` + `search::start_place`).
 - [x] **Xếp hạng Frecency (`AppUsage`, bán rã 7 ngày)** lưu tại `usage.json`, ghi nhận khi mở app (`1.0`) và focus foreground (`0.3`), truyền vào `group_by_category_ranked`.
 - [x] **Đồng bộ `pins_height` với `search.start_pins_expanded`** trong `crates/shell/src/views/start.rs`.
 
 ### P5 — Tìm kiếm Start kiểu Windows 11 Search — **Hoàn thành (`56aa535`)**
 
-- [x] **Nhãn & highlight `Best match`**, tăng chiều cao tối đa khung tìm kiếm lên `620px` (tự giới hạn theo `ctx.h - 24.0`).
-- [x] **Pane chi tiết bên phải có mục `Quick access`** cho các trang Settings chính và `WinDrift Settings`.
-- [x] **Ưu tiên Windows `Settings` (`ms-settings:`) lên trên Apps**, đặt tên cài đặt riêng của app là **`WinDrift Settings`**, hỗ trợ `Ctrl+Enter` chạy quyền Administrator cho công cụ hệ thống (`.msc`/`.cpl` chạy qua `mmc.exe`/`control.exe` trong `apps::launch`), bổ sung metadata `size`/`modified` cho `files::Hit` và dùng `search::score_file`.
+- [x] **Phân nhóm `SearchGroup` & chiều cao lớn (`720px`)**: Tăng `SEARCH_H` lên `720.0` (tối đa `10` dòng, tự giới hạn khi màn hình thấp hoặc Start ở giữa màn hình), hiển thị tiêu đề từng nhóm (`Best match`, `Settings`, `Apps`, `Documents`, `Folders`, `Commands`, `Open windows`, `Web`), điều hướng `↑`/`↓`/`Enter` đồng bộ qua `visible_indices`.
+- [x] **Pane chi tiết bên phải có mục `Quick access`** cho các trang Settings chính, `WinDrift Settings`, và **Jump Lists** cho kết quả App khớp mạnh (`jumps::read`, tối đa 5 mục).
+- [x] **Ưu tiên Windows `Settings` (`ms-settings:`) và exact-match Settings lên trên Apps**, đặt tên cài đặt riêng của app là **`WinDrift Settings`**, hỗ trợ `Ctrl+Enter` chạy quyền Administrator cho công cụ hệ thống (`.msc`/`.cpl` chạy qua `mmc.exe`/`control.exe`), bổ sung metadata `size`/`modified` cho `files::Hit` và dùng `search::score_file`.
 
 ### P6 — Alt+Tab Switcher & System Plumbing — **Hoàn thành**
 
-- [x] **Alt+Tab Switcher**: Dùng `cx.motion.switcher_ring()` cho vòng chọn khi hiển thị live thumbnails (`crates/shell/src/surface.rs`), gọi `s.raise()` khi mở `What::Switcher` để hiện trên cửa sổ Admin.
+- [x] **Alt+Tab Switcher**: Dùng `cx.motion.switcher_ring()` cho vòng chọn khi hiển thị live thumbnails (`crates/shell/src/surface.rs`), gọi `s.raise()` khi mở `What::Switcher` để hiện trên cửa sổ Admin, và **đặt mặc định `Switcher::default().by_click = true`** để di chuột qua thumbnail không tự nhảy khung chọn.
 - [x] **Z-order `RaiseGuard` burst limiter** (`WINDOW = 500ms`, `MAX_BURST = 4`, `COOLDOWN = 1500ms`) kèm unit test `raise_guard_limits_reactive_bursts_and_recovers_after_cooldown`.
+- [x] **Tray Host chống deadlock `TaskbarCreated` & `TaskbarButtonCreated`**: Đã khôi phục `should_post_taskbar_created` bỏ qua cửa sổ đã cache (`known_hwnds`), chính mình và cửa sổ elevated khi chưa elevated; chuyển `TaskbarButtonCreated` sang `PostMessageW` bất đồng bộ (chống treo `ctdozlite` khi khởi động).
+- [x] **Xoay nút Start 90° trên cả surface tạo mới**: Đã gọi `s.page.turn(...)` trong cả nhánh `None =>` của `overlay.rs`.
 - [x] **Tách tiến trình con (`util::run`)**: Giữ đường `ShellExecuteW` hiện tại (đã hỗ trợ `.msc`/`.cpl` admin qua `mmc.exe`/`control.exe`), tránh hồi quy hành vi focus/elevation của Smooth `v0.7.1`.
 
 ### P7 — Tài liệu & Dọn dẹp — **Hoàn thành**

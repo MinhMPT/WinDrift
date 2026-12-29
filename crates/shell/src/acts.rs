@@ -574,13 +574,8 @@ impl App {
             }
             Act::StartCategory(cat) => {
                 if cat.is_some() && self.st.start_category.is_none() && self.st.start_cat_folder.is_none() {
-                    self.st.start_origin = self
-                        .screens
-                        .iter()
-                        .find(|s| s.m.id == at.monitor)
-                        .and_then(|s| s.surface(at.slot))
-                        .map(|s| at.from.offset(-s.rect.x, -s.rect.y))
-                        .filter(|r| r.w > 1.0 && r.h > 1.0);
+                    self.st.start_origin =
+                        self.screens.iter().find(|s| s.m.id == at.monitor).and_then(|s| s.surface(at.slot)).map(|s| at.from.offset(-s.rect.x, -s.rect.y)).filter(|r| r.w > 1.0 && r.h > 1.0);
                 } else if cat.is_none() {
                     self.st.start_origin = None;
                 }
@@ -590,13 +585,8 @@ impl App {
             }
             Act::StartCatFolder(cat, folder) => {
                 if (cat.is_some() || folder.is_some()) && self.st.start_category.is_none() && self.st.start_cat_folder.is_none() {
-                    self.st.start_origin = self
-                        .screens
-                        .iter()
-                        .find(|s| s.m.id == at.monitor)
-                        .and_then(|s| s.surface(at.slot))
-                        .map(|s| at.from.offset(-s.rect.x, -s.rect.y))
-                        .filter(|r| r.w > 1.0 && r.h > 1.0);
+                    self.st.start_origin =
+                        self.screens.iter().find(|s| s.m.id == at.monitor).and_then(|s| s.surface(at.slot)).map(|s| at.from.offset(-s.rect.x, -s.rect.y)).filter(|r| r.w > 1.0 && r.h > 1.0);
                 }
                 if cat.is_some() || folder.is_none() {
                     self.st.start_category = cat;

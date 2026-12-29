@@ -322,12 +322,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         if tool && st.apps.iter().any(|a| a.target.rsplit('\\').next().is_some_and(|f| f.eq_ignore_ascii_case(url))) {
             continue;
         }
-        let (sub, kind, grp, to) = if tool {
-            (*url, tr("App"), SearchGroup::Settings, smooth_platform::util::system(url))
+        let (sub, kind, grp, to) =
+            if tool { (*url, tr("App"), SearchGroup::Settings, smooth_platform::util::system(url)) } else { (tr("Windows settings"), tr("Settings"), SearchGroup::Settings, url.to_string()) };
+        let boost = if *url == "ms-settings:" {
+            40
+        } else if tool {
+            -45
         } else {
-            (tr("Windows settings"), tr("Settings"), SearchGroup::Settings, url.to_string())
+            0
         };
-        let boost = if *url == "ms-settings:" { 40 } else if tool { -45 } else { 0 };
         let mut h = hit(tr(name), sub, IconRef::Glyph(*glyph), kind, grp, Act::Url(to.clone()), s + boost + habit(url));
         if tool && supports_admin(url) {
             h.more.push((g::SHIELD, tr("Run as administrator"), Act::Admin(to)));
