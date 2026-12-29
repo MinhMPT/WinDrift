@@ -681,7 +681,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 let mut ask = vec![];
                 HOST.with_borrow_mut(|host| {
                     let Some(host) = host else { return };
-                    let image = |i| image::from_hicon(HICON(i as _));
+                    let image = |i| image::from_hicon(HICON(i as _)).or_else(|| fallback_icon(r.hwnd));
                     match apply(&mut host.icons, &r, image, |i| host.restart.remember(&i, window_pid)) {
                         Some(changed) => {
                             ok = LRESULT(1);
@@ -759,11 +759,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                     host.icons.retain(|i| IsWindow(Some(hwnd(i.hwnd))).as_bool());
                     if bar != host.restart.bar {
                         host.asked = Asked::default();
+                        let _ = crate::keys::broadcast_taskbar_created();
                     }
                     ask = host.restart.tick(bar, first == Some(h), &host.icons, window_pid);
                     if back {
                         let more = host.asked.missing(owners(), &host.icons, window_pid);
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
+                    }
+                    if !host.icons.is_empty() {
+                        save_cache(&host.icons);
                     }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
@@ -778,6 +782,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             WM_DESTROY => {
+                HOST.with_borrow(|host| {
+                    if let Some(host) = host {
+                        save_cache(&host.icons);
+                    }
+                });
                 return_tasks();
                 let _ = RemovePropW(h, TASKS);
                 PostQuitMessage(0);
@@ -799,7 +808,12 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        HOST.set(Some(Host { icons: vec![], badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        let cached = load_cache();
+        let emit_cached = (!cached.is_empty()).then(|| (post.clone(), cached.clone()));
+        HOST.set(Some(Host { icons: cached, badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        if let Some((p, icons)) = emit_cached {
+            p(Event::Icons(icons));
+        }
         let Ok(h) = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Shell_TrayWnd"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None) else { return };
         // Programs look for the notification area inside.
         let _ = CreateWindowExW(Default::default(), w!("Static"), None, WS_CHILD, 0, 0, 0, 0, Some(h), None, Some(hi.into()), None);
@@ -832,7 +846,8 @@ pub fn start(post: Post<Event>) {
         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         WINDOW.store(id(h), Relaxed);
         SetTimer(Some(h), RAISE, 2000, None);
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        call(owners());
+        let _ = crate::keys::broadcast_taskbar_created();
         // And for their badges. Some set them again when they hear of a new button, others wait until theirs changes.
         let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarButtonCreated")), WPARAM(0), LPARAM(0));
         SetTimer(Some(h), CALL, CALLS[0] * 1000, None);
@@ -880,7 +895,212 @@ pub enum Click {
     Middle,
 }
 
-/// How the icon's owner is told what happened to it, which depends on the version it asked for.
+fn fallback_icon(w: isize) -> Option<Pixels> {
+    // Avoid synchronous WM_GETICON inside WM_COPYDATA (it can re-enter the caller's UI thread).
+    let target = hwnd(w);
+    let class_icon = [GCLP_HICONSM, GCLP_HICON].into_iter().find_map(|idx| {
+        let raw = unsafe { GetClassLongPtrW(target, idx) };
+        (raw != 0).then(|| image::from_hicon(HICON(raw as _))).flatten().map(image::trim)
+    });
+    if class_icon.is_some() {
+        return class_icon;
+    }
+    let path = crate::util::process_path(window_pid(w))?;
+    let (mut large, mut small) = (HICON::default(), HICON::default());
+    let n = unsafe { ExtractIconExW(&HSTRING::from(&path), 0, Some(&mut large), Some(&mut small), 1) };
+    let out = if n > 0 {
+        let pick = if !small.is_invalid() { small } else { large };
+        (!pick.is_invalid()).then(|| image::from_hicon(pick)).flatten().map(image::trim)
+    } else {
+        None
+    };
+    unsafe {
+        if !large.is_invalid() {
+            let _ = DestroyIcon(large);
+        }
+        if !small.is_invalid() {
+            let _ = DestroyIcon(small);
+        }
+    }
+    out
+}
+
+const CACHE_MAGIC: &[u8; 8] = b"WDTRAY01";
+const MAX_CACHED_ICONS: usize = 256;
+const MAX_ICON_DIM: u32 = 512;
+
+#[derive(Clone, Debug, PartialEq)]
+struct CachedIcon {
+    hwnd: isize,
+    pid: u32,
+    exe: String,
+    uid: u32,
+    guid: u128,
+    pin_key: String,
+    tip: String,
+    hidden: bool,
+    callback: u32,
+    version: u32,
+    image: Option<Pixels>,
+}
+fn cache_path() -> std::path::PathBuf {
+    crate::util::data_dir().join("tray_cache.bin")
+}
+fn write_str(out: &mut Vec<u8>, s: &str) {
+    let b = s.as_bytes();
+    let len = b.len().min(u32::MAX as usize) as u32;
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(&b[..len as usize]);
+}
+fn read_bytes<'a>(data: &'a [u8], pos: &mut usize, n: usize) -> Option<&'a [u8]> {
+    let end = pos.checked_add(n)?;
+    let slice = data.get(*pos..end)?;
+    *pos = end;
+    Some(slice)
+}
+fn read_u8(data: &[u8], pos: &mut usize) -> Option<u8> {
+    Some(read_bytes(data, pos, 1)?[0])
+}
+fn read_u32(data: &[u8], pos: &mut usize) -> Option<u32> {
+    Some(u32::from_le_bytes(read_bytes(data, pos, 4)?.try_into().ok()?))
+}
+fn read_i64(data: &[u8], pos: &mut usize) -> Option<i64> {
+    Some(i64::from_le_bytes(read_bytes(data, pos, 8)?.try_into().ok()?))
+}
+fn read_u128(data: &[u8], pos: &mut usize) -> Option<u128> {
+    Some(u128::from_le_bytes(read_bytes(data, pos, 16)?.try_into().ok()?))
+}
+fn read_str(data: &[u8], pos: &mut usize) -> Option<String> {
+    let len = read_u32(data, pos)? as usize;
+    String::from_utf8(read_bytes(data, pos, len)?.to_vec()).ok()
+}
+fn encode_cache(entries: &[CachedIcon]) -> Vec<u8> {
+    let count = entries.len().min(MAX_CACHED_ICONS);
+    let mut out = Vec::with_capacity(12 + count * 128);
+    out.extend_from_slice(CACHE_MAGIC);
+    out.extend_from_slice(&(count as u32).to_le_bytes());
+    for e in entries.iter().take(count) {
+        out.extend_from_slice(&(e.hwnd as i64).to_le_bytes());
+        out.extend_from_slice(&e.pid.to_le_bytes());
+        write_str(&mut out, &e.exe);
+        out.extend_from_slice(&e.uid.to_le_bytes());
+        out.extend_from_slice(&e.guid.to_le_bytes());
+        write_str(&mut out, &e.pin_key);
+        write_str(&mut out, &e.tip);
+        out.push(e.hidden as u8);
+        out.extend_from_slice(&e.callback.to_le_bytes());
+        out.extend_from_slice(&e.version.to_le_bytes());
+        match &e.image {
+            Some(img) if img.w > 0 && img.h > 0 && img.w <= MAX_ICON_DIM && img.h <= MAX_ICON_DIM && img.bgra.len() == img.w as usize * img.h as usize * 4 => {
+                out.push(1);
+                out.extend_from_slice(&img.w.to_le_bytes());
+                out.extend_from_slice(&img.h.to_le_bytes());
+                out.extend_from_slice(&img.bgra);
+            }
+            _ => out.push(0),
+        }
+    }
+    out
+}
+fn decode_cache(bytes: &[u8]) -> Option<Vec<CachedIcon>> {
+    let mut pos = 0usize;
+    if read_bytes(bytes, &mut pos, CACHE_MAGIC.len())? != CACHE_MAGIC {
+        return None;
+    }
+    let count = read_u32(bytes, &mut pos)? as usize;
+    if count > MAX_CACHED_ICONS {
+        return None;
+    }
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        let hwnd = read_i64(bytes, &mut pos)? as isize;
+        let pid = read_u32(bytes, &mut pos)?;
+        let exe = read_str(bytes, &mut pos)?;
+        let uid = read_u32(bytes, &mut pos)?;
+        let guid = read_u128(bytes, &mut pos)?;
+        let pin_key = read_str(bytes, &mut pos)?;
+        let tip = read_str(bytes, &mut pos)?;
+        let hidden = read_u8(bytes, &mut pos)? != 0;
+        let callback = read_u32(bytes, &mut pos)?;
+        let version = read_u32(bytes, &mut pos)?;
+        let image = if read_u8(bytes, &mut pos)? != 0 {
+            let w = read_u32(bytes, &mut pos)?;
+            let h = read_u32(bytes, &mut pos)?;
+            if w == 0 || h == 0 || w > MAX_ICON_DIM || h > MAX_ICON_DIM {
+                return None;
+            }
+            let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+            Some(Pixels { w, h, bgra: read_bytes(bytes, &mut pos, len)?.to_vec() })
+        } else {
+            None
+        };
+        out.push(CachedIcon { hwnd, pid, exe, uid, guid, pin_key, tip, hidden, callback, version, image });
+    }
+    Some(out)
+}
+fn restore_cached(
+    entries: Vec<CachedIcon>,
+    self_pid: u32,
+    is_window: impl Fn(isize) -> bool,
+    pid_of: impl Fn(isize) -> u32,
+    exe_of: impl Fn(u32) -> Option<String>,
+    fallback: impl Fn(isize) -> Option<Pixels>,
+) -> Vec<Icon> {
+    let mut out: Vec<Icon> = Vec::new();
+    for e in entries {
+        if e.hwnd == 0 || e.pid == 0 || e.pid == self_pid || !is_window(e.hwnd) || pid_of(e.hwnd) != e.pid {
+            continue;
+        }
+        if !e.exe.is_empty() {
+            if let Some(cur_exe) = exe_of(e.pid) {
+                if !cur_exe.eq_ignore_ascii_case(&e.exe) {
+                    continue;
+                }
+            }
+        }
+        if out.iter().any(|i| i.matches(e.guid, e.hwnd, e.uid)) {
+            continue;
+        }
+        let image = e.image.or_else(|| fallback(e.hwnd)).map(Into::into);
+        out.push(Icon { hwnd: e.hwnd, uid: e.uid, guid: e.guid, pin_key: e.pin_key, tip: e.tip, hidden: e.hidden, callback: e.callback, version: e.version, image });
+    }
+    out
+}
+fn save_cache(icons: &[Icon]) {
+    let self_pid = std::process::id();
+    let entries: Vec<CachedIcon> = icons
+        .iter()
+        .filter(|i| i.hwnd != 0)
+        .filter_map(|i| {
+            let pid = window_pid(i.hwnd);
+            if pid == 0 || pid == self_pid {
+                return None;
+            }
+            let exe = crate::util::process_path(pid).unwrap_or_default();
+            Some(CachedIcon {
+                hwnd: i.hwnd,
+                pid,
+                exe,
+                uid: i.uid,
+                guid: i.guid,
+                pin_key: i.pin_key.clone(),
+                tip: i.tip.clone(),
+                hidden: i.hidden,
+                callback: i.callback,
+                version: i.version,
+                image: i.image.as_deref().cloned(),
+            })
+        })
+        .collect();
+    let _ = smooth_core::store::write_atomic(&cache_path(), &encode_cache(&entries));
+}
+fn load_cache() -> Vec<Icon> {
+    let Ok(bytes) = std::fs::read(cache_path()) else { return vec![] };
+    let Some(entries) = decode_cache(&bytes) else { return vec![] };
+    restore_cached(entries, std::process::id(), |h| unsafe { IsWindow(Some(hwnd(h))).as_bool() }, window_pid, crate::util::process_path, fallback_icon)
+}
+
+/// Tell the icon's owner what happened to it, which depends on the version it asked for.
 fn wording(i: &Icon, msg: u32, x: i32, y: i32) -> (WPARAM, LPARAM) {
     if i.version >= 4 {
         (WPARAM(((y as u16 as usize) << 16) | x as u16 as usize), LPARAM(((i.uid << 16) | msg) as isize))
@@ -890,6 +1110,10 @@ fn wording(i: &Icon, msg: u32, x: i32, y: i32) -> (WPARAM, LPARAM) {
 }
 fn tell(i: &Icon, msg: u32, x: i32, y: i32) {
     let (w, l) = wording(i, msg, x, y);
+    let pid = owner_pid(i);
+    if pid != 0 && !crate::wins::elevated(std::process::id()) && crate::wins::elevated(pid) && crate::keys::tray_notify(i.hwnd, i.callback, w.0, l.0) {
+        return;
+    }
     let _ = unsafe { SendNotifyMessageW(hwnd(i.hwnd), i.callback, w, l) };
 }
 fn reachable(i: &Icon) -> bool {

@@ -1,8 +1,10 @@
 //! The keys the shell answers instead of Windows. The hook has a thread to itself: whatever the
 //! rest of the program does, typing stays immediate.
+use crate::key_hook::{self, Bridge, MainToHelper};
 use crate::Post;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, OnceLock};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::*;
@@ -405,7 +407,88 @@ fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
 }
 
 thread_local! {
-    static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
+    static STATE: RefCell<(Machine, Option<Post<Key>>, Option<Post<u64>>)> = RefCell::new((Machine::default(), None, None));
+}
+
+const WM_SET_HOOKS: u32 = WM_APP + 10;
+const WM_REFRESH_HOOKS: u32 = WM_APP + 11;
+
+static WANT_ACTIVE: AtomicBool = AtomicBool::new(false);
+static WANT_ELEVATED: AtomicBool = AtomicBool::new(false);
+static HELPER_ELEVATED: AtomicBool = AtomicBool::new(false);
+static RETRY_USED: AtomicBool = AtomicBool::new(false);
+
+fn bridge_slot() -> &'static Mutex<Option<Bridge>> {
+    static BRIDGE: OnceLock<Mutex<Option<Bridge>>> = OnceLock::new();
+    BRIDGE.get_or_init(|| Mutex::new(None))
+}
+fn current_flags(active: bool) -> MainToHelper {
+    MainToHelper::SetFlags {
+        active,
+        win_only: WIN_ONLY.load(Relaxed),
+        win: WIN.load(Relaxed),
+        their_start: THEIR_START.load(Relaxed),
+        alt_tab: ALT_TAB.load(Relaxed),
+        same_app: SAME_APP.load(Relaxed),
+        volume: VOLUME.load(Relaxed),
+        clips: CLIPS.load(Relaxed),
+        search: SEARCH.load(Relaxed),
+        notes: NOTES.load(Relaxed),
+        locks: LOCKS.load(Relaxed),
+        language: LANGUAGE.load(Relaxed),
+    }
+}
+fn send_helper(msg: MainToHelper) -> bool {
+    let Ok(guard) = bridge_slot().lock() else { return false };
+    guard.as_ref().is_some_and(|b| b.send(msg))
+}
+fn sync_switching_from_key(k: Key) {
+    match k {
+        Key::Switch(_) | Key::SwitchApp(_) => {
+            SWITCHING.store(true, Relaxed);
+            send_helper(MainToHelper::SetSwitching(true));
+        }
+        Key::SwitchDone => {
+            SWITCHING.store(false, Relaxed);
+            send_helper(MainToHelper::SetSwitching(false));
+        }
+        _ => {}
+    }
+}
+pub fn sync_flags() {
+    send_helper(current_flags(WANT_ACTIVE.load(Relaxed)));
+}
+pub fn set_switching(on: bool) {
+    SWITCHING.store(on, Relaxed);
+    send_helper(MainToHelper::SetSwitching(on));
+}
+pub fn elevated_active() -> bool {
+    crate::wins::elevated(std::process::id()) || HELPER_ELEVATED.load(Relaxed)
+}
+pub fn broadcast_taskbar_created() -> bool {
+    send_helper(MainToHelper::BroadcastTaskbarCreated)
+}
+pub fn tray_notify(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> bool {
+    send_helper(MainToHelper::TrayNotify { hwnd, msg, wparam, lparam })
+}
+pub fn focus_window(h: isize) -> bool {
+    send_helper(MainToHelper::FocusWindow(h))
+}
+pub fn activate_window(h: isize) -> bool {
+    send_helper(MainToHelper::ActivateWindow(h))
+}
+pub fn minimize_window(h: isize) -> bool {
+    send_helper(MainToHelper::MinimizeWindow(h))
+}
+pub fn refresh() {
+    if !WANT_ACTIVE.load(Relaxed) {
+        return;
+    }
+    if HELPER_ELEVATED.load(Relaxed) {
+        send_helper(MainToHelper::RefreshHooks);
+    } else {
+        refresh_hook_thread(THREAD.load(Relaxed));
+    }
 }
 
 const OURS: usize = 0x534d_4f4f;
@@ -462,10 +545,26 @@ fn held(keys: &[VIRTUAL_KEY]) -> bool {
 pub(crate) fn ctrl_esc() -> bool {
     unsafe { SendInput(&[press(VK_CONTROL, false), press(VK_ESCAPE, false), press(VK_ESCAPE, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32) == 4 }
 }
-/// Press Ctrl+V for the user.
-pub fn paste() {
+/// Press Ctrl+V for the user (routed through the elevated helper when active).
+pub(crate) fn send_paste_local() {
     unsafe {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
+    }
+}
+pub(crate) fn send_show_desktop_local() {
+    unsafe {
+        SendInput(&[press(VK_LWIN, false), press(VK_D, false), press(VK_D, true), press(VK_LWIN, true)], size_of::<INPUT>() as i32);
+    }
+}
+pub fn paste() {
+    if !send_helper(MainToHelper::Paste) {
+        send_paste_local();
+    }
+}
+/// Press Win+D to toggle the desktop (routed through the elevated helper when active).
+pub fn show_desktop() {
+    if !send_helper(MainToHelper::ShowDesktop) {
+        send_show_desktop_local();
     }
 }
 /// The right to come to the front a moment later, when a program that runs as administrator may be there: Windows takes no
@@ -527,22 +626,28 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let vk = k.vkCode as u16;
                 let v = VIRTUAL_KEY(vk);
                 if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
-                    SNIP.store(GetTickCount64(), Relaxed);
+                    let t = GetTickCount64();
+                    SNIP.store(t, Relaxed);
+                    STATE.with_borrow(|(_, _, on_snip)| {
+                        if let Some(s) = on_snip.as_ref() {
+                            s(t);
+                        }
+                    });
                 }
                 if matches!(v, VK_CAPITAL | VK_NUMLOCK) && LOCKS.load(Relaxed) {
                     // Asked when it is let go as well: only a thread that asks is told how the key stands the next time.
                     let was = GetKeyState(v.0 as i32) & 1 != 0;
                     if down && !held(v) {
                         // The key has not done its work yet.
-                        STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Lock(v == VK_NUMLOCK, !was))));
+                        STATE.with_borrow(|(_, post, _)| post.iter().for_each(|p| p(Key::Lock(v == VK_NUMLOCK, !was))));
                     }
                 }
                 let h = Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) };
                 let language = LANGUAGE.load(Relaxed);
                 if language > 0 && may_change_language(vk, down, h, language > 1) {
-                    STATE.with_borrow(|(_, post)| post.iter().for_each(|p| p(Key::Language)));
+                    STATE.with_borrow(|(_, post, _)| post.iter().for_each(|p| p(Key::Language)));
                 }
-                let probe = STATE.with_borrow_mut(|(m, post)| {
+                let probe = STATE.with_borrow_mut(|(m, post, _)| {
                     m.agree(vk, h, k.time);
                     if on.switching && !m.alt && !h.alt {
                         // Alt was released where we could not see it.
@@ -557,9 +662,15 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 on.locked = (v == VK_TAB && on.alt_tab || on.above_tab) && down && !on.switching && crate::wins::front_is_locked();
                 // Tried out before it matters: once Windows has seen Win it is too late.
                 on.deaf = probe && !mask_key();
-                let v = STATE.with_borrow_mut(|(m, _)| m.step(vk, down, &on, k.time, injected));
+                let v = STATE.with_borrow_mut(|(m, _, _)| m.step(vk, down, &on, k.time, injected));
                 if v.key == Some(Key::Native(VK_S.0, true)) {
-                    SNIP.store(GetTickCount64(), Relaxed);
+                    let t = GetTickCount64();
+                    SNIP.store(t, Relaxed);
+                    STATE.with_borrow(|(_, _, on_snip)| {
+                        if let Some(s) = on_snip.as_ref() {
+                            s(t);
+                        }
+                    });
                 }
                 // First of all: what the shell does with the key may bring a program to the front that runs as administrator,
                 // and with that in front Windows takes no keys from us.
@@ -571,7 +682,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     if matches!(key, Key::Switch(_) | Key::SwitchApp(_)) {
                         SWITCHING.store(true, Relaxed);
                     }
-                    STATE.with_borrow(|(_, post)| {
+                    STATE.with_borrow(|(_, post, _)| {
                         if let Some(p) = post {
                             p(key);
                         }
@@ -586,32 +697,104 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
-/// Install the hook. Does nothing if it is already there. If Windows refuses, the next call tries again.
-pub fn start(post: Post<Key>) {
+fn run_hook_thread(post: Post<Key>, on_snip: Option<Post<u64>>, start_active: bool, tid_out: Option<&AtomicU32>, ready: std::sync::mpsc::Sender<u32>) {
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        STATE.set((Machine::default(), Some(post), on_snip));
+        let mut h: Option<HHOOK> = None;
+        let install = |h: &mut Option<HHOOK>| {
+            if let Ok(new_h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) {
+                if !new_h.is_invalid() {
+                    if let Some(old) = h.replace(new_h) {
+                        let _ = UnhookWindowsHookEx(old);
+                    }
+                }
+            }
+        };
+        let mut active = start_active;
+        if active {
+            install(&mut h);
+        }
+        let tid = GetCurrentThreadId();
+        if let Some(out) = tid_out {
+            out.store(tid, Relaxed);
+        }
+        let _ = ready.send(tid);
+        let mut m = MSG::default();
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            match m.message {
+                WM_SET_HOOKS => {
+                    let want = m.wParam.0 != 0;
+                    if want && !active {
+                        STATE.with_borrow_mut(|(mach, _, _)| *mach = Machine::default());
+                        install(&mut h);
+                        active = true;
+                    } else if !want && active {
+                        if let Some(old) = h.take() {
+                            let _ = UnhookWindowsHookEx(old);
+                        }
+                        STATE.with_borrow_mut(|(mach, _, _)| *mach = Machine::default());
+                        SWITCHING.store(false, Relaxed);
+                        active = false;
+                    }
+                }
+                WM_REFRESH_HOOKS if active => {
+                    install(&mut h);
+                    STATE.with_borrow_mut(|(mach, _, _)| *mach = Machine::default());
+                }
+                _ => {}
+            }
+        }
+        if let Some(old) = h.take() {
+            let _ = UnhookWindowsHookEx(old);
+        }
+        if let Some(out) = tid_out {
+            out.store(0, Relaxed);
+        }
+    }
+}
+pub(crate) fn start_helper_hooks(post: Post<Key>, on_snip: Post<u64>) -> u32 {
+    let (tx, rx) = std::sync::mpsc::channel();
+    crate::util::thread("keys-helper", move || {
+        run_hook_thread(post, Some(on_snip), false, None, tx);
+    });
+    rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(0)
+}
+pub(crate) fn set_hook_thread_active(tid: u32, active: bool) {
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_SET_HOOKS, WPARAM(active as usize), LPARAM(0));
+        }
+    }
+}
+pub(crate) fn refresh_hook_thread(tid: u32) {
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_REFRESH_HOOKS, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+pub(crate) fn quit_hook_thread(tid: u32) {
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+fn start_local(post: Post<Key>) {
     if THREAD.load(Relaxed) != 0 {
         return;
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    crate::util::thread("keys", move || unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-        STATE.set((Machine::default(), Some(post)));
-        let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) else { return };
-        THREAD.store(GetCurrentThreadId(), Relaxed);
-        let _ = tx.send(());
-        let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
-        let _ = UnhookWindowsHookEx(h);
-        THREAD.store(0, Relaxed);
+    crate::util::thread("keys", move || {
+        run_hook_thread(post, None, true, Some(&THREAD), tx);
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
 }
-/// Remove the hook entirely.
-pub fn stop() {
+fn stop_local() {
     let t = THREAD.load(Relaxed);
     if t != 0 {
-        unsafe {
-            let _ = PostThreadMessageW(t, WM_QUIT, WPARAM(0), LPARAM(0));
-        }
+        quit_hook_thread(t);
         for _ in 0..50 {
             if THREAD.load(Relaxed) == 0 {
                 break;
@@ -620,6 +803,128 @@ pub fn stop() {
         }
         SWITCHING.store(false, Relaxed);
     }
+}
+fn launch_bridge(post: Post<Key>, allow_uac: bool, status: Option<Post<bool>>) {
+    {
+        let Ok(guard) = bridge_slot().lock() else { return };
+        if guard.is_some() {
+            return;
+        }
+    }
+    let base = key_hook::pipe_base();
+    let post_ready = post.clone();
+    let on_key: Post<Key> = Arc::new(move |k| {
+        sync_switching_from_key(k);
+        post_ready(k);
+    });
+    let post_disc = post.clone();
+    let status_ready = status.clone();
+    let status_disc = status.clone();
+    let on_ready = move |_pid: u32| {
+        HELPER_ELEVATED.store(true, Relaxed);
+        RETRY_USED.store(false, Relaxed);
+        stop_local();
+        send_helper(current_flags(WANT_ACTIVE.load(Relaxed)));
+        if SWITCHING.load(Relaxed) {
+            send_helper(MainToHelper::SetSwitching(true));
+        }
+        send_helper(MainToHelper::BroadcastTaskbarCreated);
+        if let Some(s) = status_ready.as_ref() {
+            s(true);
+        }
+    };
+    let on_snip = move |t: u64| {
+        SNIP.store(t, Relaxed);
+    };
+    let on_disconnect = move |was_connected: bool| {
+        let was_elevated = HELPER_ELEVATED.swap(false, Relaxed);
+        let had_slot = bridge_slot().lock().ok().and_then(|mut g| g.take()).is_some();
+        if !had_slot {
+            return;
+        }
+        if WANT_ACTIVE.load(Relaxed) {
+            start_local(post_disc.clone());
+        }
+        if was_elevated {
+            if let Some(s) = status_disc.as_ref() {
+                s(false);
+            }
+        }
+        if was_connected && WANT_ELEVATED.load(Relaxed) && !RETRY_USED.swap(true, Relaxed) {
+            launch_bridge(post_disc.clone(), false, status_disc.clone());
+        }
+    };
+    if let Some(bridge) = key_hook::spawn_bridge(base, allow_uac, on_ready, on_key, on_snip, on_disconnect) {
+        if let Ok(mut guard) = bridge_slot().lock() {
+            *guard = Some(bridge);
+        }
+    }
+}
+/// Install the hook (and optionally launch the elevated helper silently if its scheduled task exists).
+pub fn start_with(post: Post<Key>, elevated: bool, status: Option<Post<bool>>) {
+    WANT_ACTIVE.store(true, Relaxed);
+    WANT_ELEVATED.store(elevated, Relaxed);
+    if elevated && !crate::wins::elevated(std::process::id()) {
+        if !HELPER_ELEVATED.load(Relaxed) {
+            start_local(post.clone());
+            launch_bridge(post, false, status);
+        } else {
+            sync_flags();
+        }
+    } else {
+        stop_elevated();
+        start_local(post);
+    }
+}
+/// Prompt UAC once (if needed) to register `WinDriftKeyHook` and start the elevated helper.
+pub fn enable_elevated(post: Post<Key>, status: Option<Post<bool>>) {
+    WANT_ELEVATED.store(true, Relaxed);
+    RETRY_USED.store(false, Relaxed);
+    if crate::wins::elevated(std::process::id()) {
+        if let Some(s) = status {
+            s(true);
+        }
+        return;
+    }
+    if HELPER_ELEVATED.load(Relaxed) {
+        if let Some(s) = status {
+            s(true);
+        }
+        return;
+    }
+    launch_bridge(post, true, status);
+}
+pub fn stop_elevated() {
+    WANT_ELEVATED.store(false, Relaxed);
+    HELPER_ELEVATED.store(false, Relaxed);
+    if let Ok(mut guard) = bridge_slot().lock() {
+        if let Some(b) = guard.take() {
+            b.shutdown();
+        }
+    }
+}
+/// Install the hook. Does nothing if it is already there. If Windows refuses, the next call tries again.
+pub fn start(post: Post<Key>) {
+    WANT_ACTIVE.store(true, Relaxed);
+    if HELPER_ELEVATED.load(Relaxed) {
+        sync_flags();
+    } else {
+        start_local(post);
+    }
+}
+/// Remove the hook entirely (pauses the elevated helper if running).
+pub fn stop() {
+    WANT_ACTIVE.store(false, Relaxed);
+    if HELPER_ELEVATED.load(Relaxed) {
+        send_helper(current_flags(false));
+    }
+    stop_local();
+}
+/// Stop both local hook and elevated helper (for exit / uninstall).
+pub fn shutdown() {
+    WANT_ACTIVE.store(false, Relaxed);
+    stop_elevated();
+    stop_local();
 }
 
 #[cfg(test)]

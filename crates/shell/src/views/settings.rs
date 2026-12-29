@@ -479,7 +479,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.shots",
             "alerts.downloads",
         ],
-        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
+        Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "general.elevated_keys", "switcher.same_app"],
         Page::Ai => &[
             "ai.t3",
             "ai.claude",
@@ -1179,6 +1179,15 @@ fn keys(l: &mut List) {
         l.toggle(tr("Alt and the key above Tab"), tr("Goes through the windows of the app in front"), cfg.switcher.same_app, |c| c.switcher.same_app ^= true);
     }
     l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
+    let elevated_sub = if st.elevated_keys {
+        tr("Active: shortcuts and tray clicks work over administrator apps")
+    } else {
+        tr("Let shortcuts and tray clicks work over administrator apps")
+    };
+    l.toggle(tr("Work in administrator apps"), elevated_sub, cfg.general.elevated_keys, |c| c.general.elevated_keys ^= true);
+    if cfg.general.elevated_keys && !st.elevated_keys {
+        l.button(tr("Enable elevated helper"), tr("Prompts for administrator permission once via Task Scheduler"), tr("Enable"), Act::ElevateKeys);
+    }
     l.toggle("Win+V", if cfg.feeds.clipboard { tr("What you copied, with pictures and a search") } else { tr("Needs “Remember what I copy”, under Privacy") }, cfg.general.clips_key, |c| {
         c.general.clips_key ^= true
     });

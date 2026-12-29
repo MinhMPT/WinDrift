@@ -81,7 +81,7 @@ impl App {
     pub fn show_desktop(&mut self) {
         self.close(false);
         if !taskbar::toggle_desktop() {
-            self.say(tr("Show desktop"), tr("That did not work"));
+            smooth_platform::keys::show_desktop();
         }
     }
     /// Does something with the virtual desktops, or says that Windows did not take it.
@@ -368,6 +368,12 @@ impl App {
             Act::Only(key) => {
                 self.st.only = key;
                 self.dirty |= topic::VIEW;
+            }
+            Act::ElevateKeys => {
+                self.set(|c| c.general.elevated_keys = true);
+                if !smooth_platform::keys::elevated_active() {
+                    smooth_platform::keys::enable_elevated(self.link.post(crate::jobs::Msg::Key), Some(self.link.post(crate::jobs::Msg::ElevatedKeys)));
+                }
             }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),

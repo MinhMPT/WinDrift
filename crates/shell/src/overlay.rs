@@ -281,6 +281,9 @@ pub struct Overlay {
 }
 
 impl Overlay {
+    pub fn can_raise(&self, panel_open: bool) -> bool {
+        (self.side != Side::Gone || panel_open) && !self.kept_off && !self.out
+    }
     /// `covered`: something is full screen there, so it starts out of sight. `game`: as after `vanish`.
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor, covered: bool, game: bool) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;

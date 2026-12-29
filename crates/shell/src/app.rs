@@ -99,6 +99,8 @@ pub enum Tick {
     Rested,
     /// Icons that blinked may have stopped.
     Blinks,
+    /// Re-raise bars/panels above foreign pinned-on-top windows in the same band.
+    Raise,
     /// What was plugged in has had time to get its letter.
     Drives,
     Reveal,
@@ -1175,6 +1177,12 @@ impl App {
                 self.st.blinking.retain(|_, i| blinks.on(&(i.hwnd, i.uid)));
                 self.dirty |= topic::APPS;
             }
+            Tick::Raise => {
+                self.raise_obscured();
+                if self.shown.panel.is_some() || self.shown.menu.is_some() {
+                    self.after(Tick::Raise, 100);
+                }
+            }
         }
     }
 
@@ -1706,6 +1714,11 @@ impl App {
                     taskbar::cover();
                     self.after(Tick::Cover, 300);
                 }
+            }
+            Msg::Windows(wins::Change::ZOrder) => self.raise_obscured(),
+            Msg::ElevatedKeys(on) => {
+                self.st.elevated_keys = on;
+                self.dirty |= topic::VIEW;
             }
             Msg::Stats(s, top) => {
                 let was = views::bar::meters(st);
@@ -2261,9 +2274,23 @@ impl App {
         let locks = self.st.cfg.pill.changes;
         keys::LOCKS.store(on && locks, Relaxed);
         if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || locks) {
-            keys::start(self.link.post(Msg::Key));
+            keys::start_with(self.link.post(Msg::Key), g.elevated_keys, Some(self.link.post(Msg::ElevatedKeys)));
+            keys::sync_flags();
         } else {
             keys::stop();
+        }
+    }
+    /// Raise bars/panels above foreign pinned-on-top windows in the same Z-order band,
+    /// while respecting auto-hide, fullscreen games, and open tray menus.
+    pub fn raise_obscured(&self) {
+        if self.game || self.tray_menu.is_some() {
+            return;
+        }
+        let panel_open = self.shown.panel.is_some() || self.shown.menu.is_some();
+        for s in &self.screens {
+            if s.can_raise(panel_open) && win::obscured(s.show) {
+                win::raise(s.show);
+            }
         }
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
@@ -2671,6 +2698,8 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.raise_obscured();
+        self.after(Tick::Raise, 100);
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
             win::capture(None);
             self.let_go();
@@ -2749,6 +2778,8 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.raise_obscured();
+        self.after(Tick::Raise, 100);
         self.shown.panel = Some(Panel { what, monitor, from });
         self.shown.tip = None;
         self.soft = true;
@@ -2933,6 +2964,8 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        self.raise_obscured();
+        self.after(Tick::Raise, 100);
         // What was asked for another menu does not belong into this one.
         jobs::DOCUMENTS.next();
         if let What::Menu(Menu::App(id) | Menu::One(id, _)) = &what {
@@ -3709,7 +3742,7 @@ impl App {
         self.screen_time();
         self.save_now();
         audio::stop_listening();
-        keys::stop();
+        keys::shutdown();
         tray::stop();
         smooth_platform::indicator::stop();
         self.tray_hover.end();

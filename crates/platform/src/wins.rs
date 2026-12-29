@@ -834,6 +834,8 @@ pub enum Change {
     Banner,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// The top-level desktop Z-order changed in another process.
+    ZOrder,
 }
 
 /// Keep the banners of Windows off the screen, because we show what they say.
@@ -895,11 +897,22 @@ thread_local! {
     static BANNERS: Cell<Option<HWINEVENTHOOK>> = const { Cell::new(None) };
     static MOVED: Cell<Option<Instant>> = const { Cell::new(None) };
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static REORDERED: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
+        if ev == EVENT_OBJECT_REORDER {
+            if obj == OBJID_CLIENT.0 && child == 0 && (h.is_invalid() || h == unsafe { GetDesktopWindow() }) {
+                let now = Instant::now();
+                if REORDERED.get().is_none_or(|t| now - t >= Duration::from_millis(25)) {
+                    REORDERED.set(Some(now));
+                    tell(Change::ZOrder);
+                }
+            }
+            return;
+        }
         if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
             return;
         }
@@ -989,6 +1002,7 @@ pub fn watch(post: Post<Change>) {
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
+            (EVENT_OBJECT_REORDER, EVENT_OBJECT_REORDER),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }

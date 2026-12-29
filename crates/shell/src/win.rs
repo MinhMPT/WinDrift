@@ -580,6 +580,69 @@ pub fn raise(h: isize) {
         let _ = SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
     }
 }
+fn window_band(h: HWND) -> Option<u32> {
+    use std::sync::OnceLock;
+    use windows::Win32::System::LibraryLoader::GetProcAddress;
+    type GetWindowBandFn = unsafe extern "system" fn(HWND, *mut u32) -> BOOL;
+    static FN: OnceLock<Option<GetWindowBandFn>> = OnceLock::new();
+    let f = (*FN.get_or_init(|| unsafe {
+        let m = GetModuleHandleW(w!("user32.dll")).ok()?;
+        let p = GetProcAddress(m, s!("GetWindowBand"))?;
+        Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, GetWindowBandFn>(p))
+    }))?;
+    let mut band = 0u32;
+    unsafe { f(h, &mut band).as_bool().then_some(band) }
+}
+fn is_tiny_helper(r: RECT) -> bool {
+    (r.right - r.left) <= 1 && (r.bottom - r.top) <= 1
+}
+fn rects_overlap(a: RECT, b: RECT) -> bool {
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+/// Whether a visible foreign window in the same Z-order band sits above `show` and overlaps it.
+pub fn obscured(show: isize) -> bool {
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    unsafe {
+        let me = hwnd(show);
+        let mut show_rect = RECT::default();
+        if GetWindowRect(me, &mut show_rect).is_err() {
+            return false;
+        }
+        let our_band = window_band(me);
+        let self_pid = std::process::id();
+        let mut cur = GetWindow(me, GW_HWNDPREV);
+        while let Ok(w) = cur {
+            if w.is_invalid() {
+                break;
+            }
+            if IsWindowVisible(w).as_bool() {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(w, Some(&mut pid));
+                if pid != self_pid {
+                    let mut cloaked = 0u32;
+                    let is_cloaked = DwmGetWindowAttribute(w, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, size_of::<u32>() as u32).is_ok() && cloaked != 0;
+                    if !is_cloaked {
+                        let same_band = match (our_band, window_band(w)) {
+                            (Some(a), Some(b)) => a == b,
+                            _ => true,
+                        };
+                        if same_band {
+                            let mut r = RECT::default();
+                            if GetWindowRect(w, &mut r).is_ok() && !is_tiny_helper(r) && rects_overlap(show_rect, r) {
+                                let class = smooth_platform::wins::class(w);
+                                if class != "Shell_TrayWnd" && class != "Shell_SecondaryTrayWnd" {
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            cur = GetWindow(w, GW_HWNDPREV);
+        }
+        false
+    }
+}
 /// Right below a window of another program, which then has nothing of ours in front of it. If that one stays on top by itself,
 /// not being on top is enough. Some do so for a moment only, and to follow them there would be to end up in front again.
 pub fn below(h: isize, other: isize) {
@@ -792,5 +855,15 @@ mod tests {
     fn a_notch_scrolls_as_far_as_windows_says() {
         let notch = |lines| Wheel { delta: -120, fine: false }.distance(lines, 500.0);
         assert_eq!((notch(0), notch(3), notch(6), notch(u32::MAX)), (0.0, 92.0, 184.0, 500.0));
+    }
+    #[test]
+    fn obscured_helpers_ignore_tiny_and_disjoint_windows() {
+        let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        assert!(is_tiny_helper(RECT { left: 0, top: 0, right: 1, bottom: 1 }));
+        assert!(is_tiny_helper(RECT { left: 0, top: 0, right: 0, bottom: 0 }));
+        assert!(!is_tiny_helper(RECT { left: 0, top: 254, right: 970, bottom: 1146 }));
+        assert!(rects_overlap(screen, RECT { left: 0, top: 254, right: 970, bottom: 1146 }));
+        assert!(!rects_overlap(screen, RECT { left: 1920, top: 0, right: 3840, bottom: 1080 }));
+        assert!(!rects_overlap(screen, RECT { left: 0, top: 1080, right: 1920, bottom: 2160 }));
     }
 }

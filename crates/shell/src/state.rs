@@ -308,6 +308,8 @@ pub enum Act {
     Tab(Tab),
     /// Change the settings for this screen, or for all.
     Only(Option<String>),
+    /// Authorize the split-privilege helper so shortcuts work over administrator apps.
+    ElevateKeys,
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
@@ -793,6 +795,7 @@ pub struct State {
     pub told_on: Option<isize>,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub elevated_keys: bool,
     /// This is the copy that `--install` made.
     pub installed: bool,
     /// How far the settings were moved from the middle of the screen.
@@ -974,6 +977,7 @@ impl State {
             told_on: None,
             claude_ready: false,
             autostart: false,
+            elevated_keys: false,
             installed: false,
             settings_at: (0.0, 0.0),
         }

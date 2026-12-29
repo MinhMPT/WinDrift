@@ -22,6 +22,7 @@ pub mod image;
 pub mod indicator;
 pub mod jumps;
 pub mod keyboard;
+pub mod key_hook;
 pub mod keys;
 pub mod media;
 pub mod net;
