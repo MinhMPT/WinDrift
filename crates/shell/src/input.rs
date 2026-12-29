@@ -258,7 +258,7 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG && !self.st.cfg.bar.locked => {
+                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
                         let place = *place;
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
@@ -599,7 +599,8 @@ impl App {
             _ => None,
         };
         // The pictures of its windows are what one points at an app for.
-        let rest = if calling { 1000 } else { [450, 250][windows.is_some() as usize] };
+        let (app_delay, switch_delay, tip_delay) = hover_delays(self.st.cfg.bar.hover_speed, calling);
+        let rest = if windows.is_some() { app_delay } else { tip_delay };
         if self.soft {
             let over_it = matches!(hit, Some((_, s, _)) if s == Slot::Pop || matches!(s, Slot::Bar(i) if self.panel().and_then(crate::overlay::panel_owner) == Some(i)));
             match (&windows, self.panel()) {
@@ -607,7 +608,7 @@ impl App {
                 // From one app to the next without waiting.
                 (Some(_), Some(What::Windows(_))) => {
                     self.cancel(Tick::Unhover);
-                    self.after(Tick::Tip, 60);
+                    self.after(Tick::Tip, switch_delay);
                 }
                 _ if over_it => self.cancel(Tick::Unhover),
                 _ => self.after(Tick::Unhover, 260),
@@ -2325,7 +2326,7 @@ impl App {
         if files && matches!(on, Some(Act::Url(to)) if to == crate::views::bar::BIN) {
             return Some(Goal::Bin);
         }
-        if load == Load::Programs && slot == Slot::Bar(Island::Apps) && !self.st.cfg.bar.locked {
+        if load == Load::Programs && slot == Slot::Bar(Island::Apps) {
             let s = self.screens[n].surface(slot)?;
             let along = |p: (f32, f32)| self.screens[n].edge.turn(p).0;
             let at = along((x - s.rect.x, y - s.rect.y));
@@ -2503,6 +2504,16 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     }
 }
 
+/// Returns `(first_app_hover_ms, switch_app_ms, tooltip_ms)`.
+pub(crate) fn hover_delays(speed: smooth_core::config::HoverSpeed, calling: bool) -> (u64, u64, u64) {
+    use smooth_core::config::HoverSpeed;
+    match speed {
+        HoverSpeed::Windows => (if calling { 300 } else { 150 }, 0, if calling { 600 } else { 300 }),
+        HoverSpeed::Instant => (if calling { 120 } else { 40 }, 0, if calling { 300 } else { 150 }),
+        HoverSpeed::Relaxed => (if calling { 1000 } else { 450 }, 60, if calling { 1000 } else { 450 }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2610,5 +2621,14 @@ mod tests {
         assert_eq!(swipe_toward(Edge::Left, 12.0, 0.0), -12.0);
         assert_eq!(swipe_toward(Edge::Right, 24.0, 0.0), 24.0);
         assert_eq!(swipe_toward(Edge::Right, -12.0, 0.0), -12.0);
+    }
+    #[test]
+    fn hover_preview_delays_match_windows_speed_modes() {
+        use smooth_core::config::HoverSpeed;
+        assert_eq!(hover_delays(HoverSpeed::Windows, false), (150, 0, 300));
+        assert_eq!(hover_delays(HoverSpeed::Windows, true), (300, 0, 600));
+        assert_eq!(hover_delays(HoverSpeed::Instant, false), (40, 0, 150));
+        assert_eq!(hover_delays(HoverSpeed::Relaxed, false), (450, 60, 450));
+        assert_eq!(hover_delays(HoverSpeed::Relaxed, true), (1000, 60, 1000));
     }
 }

@@ -295,12 +295,13 @@ pub fn date_name(st: &State, d: DateShows) -> String {
 }
 
 /// The ways of the pill to rest, with their names.
-pub fn at_rest() -> [(AtRest, &'static str); 6] {
+pub fn at_rest() -> [(AtRest, &'static str); 7] {
     [
         (AtRest::Greeting, tr("Greeting")),
         (AtRest::Date, tr("Date")),
         (AtRest::Weather, tr("Weather")),
         (AtRest::Words, tr("Your own words")),
+        (AtRest::Icon, tr("Icon only")),
         (AtRest::Dot, tr("Only a dot")),
         (AtRest::Nothing, tr("Nothing")),
     ]
@@ -428,6 +429,7 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "bar.jumps",
             "bar.badges",
             "bar.previews",
+            "bar.hover_speed",
             "bar.preview_order",
             "bar.peek",
             "switcher.place",
@@ -725,7 +727,7 @@ fn bar(l: &mut List) {
         tr("One strip of glass from side to side"),
         picks!(cfg.bar.backing, bar.backing; tr("Off") => Backing::Off, tr("When maximised") => Backing::Filled, tr("Always") => Backing::Always),
     );
-    l.toggle(tr("Lock the layout"), tr("Islands and apps stay where they are"), cfg.bar.locked, |c| c.bar.locked ^= true);
+    l.toggle(tr("Lock the layout"), tr("Islands stay in place; apps can still be dragged"), cfg.bar.locked, |c| c.bar.locked ^= true);
     l.button(tr("Reset the layout"), tr("The islands you see at the start come back to their places"), tr("Reset"), Act::Set(Rc::new(|c| c.bar.reset_layout())));
     if !cfg.bar.edge.upright() {
         l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
@@ -756,9 +758,7 @@ fn islands(l: &mut List) {
         return;
     }
     l.section(tr("On the bar"));
-    if !cfg.bar.locked {
-        l.note(tr("Drag islands along the bar to arrange them."));
-    }
+    l.note(if cfg.bar.locked { tr("Unlock dock layout above to rearrange islands.") } else { tr("Drag islands along the bar to arrange them.") });
     let ends = match cfg.bar.edge.upright() {
         true => [tr("Top"), tr("Bottom")],
         // Where one reads from right to left, the first group is on the right.
@@ -956,6 +956,7 @@ fn apps(l: &mut List) {
     if cfg.bar.several != Several::Apart {
         let which = picks!(cfg.bar.previews, bar.previews; tr("Always") => Previews::Always, tr("Several windows") => Previews::Several, tr("Off") => Previews::Never);
         l.pick(tr("Window previews"), tr("While pointing at an app"), which);
+        l.pick(tr("Hover speed"), "", picks!(cfg.bar.hover_speed, bar.hover_speed; tr("Instant") => HoverSpeed::Instant, tr("Windows") => HoverSpeed::Windows, tr("Relaxed") => HoverSpeed::Relaxed));
         l.pick(
             tr("Preview order"),
             tr("How windows are ordered in previews"),

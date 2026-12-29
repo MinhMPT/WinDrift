@@ -106,7 +106,11 @@ choice!(
 choice!(
     /// What the pill shows while nothing is going on. `Weather` is the date until there is a forecast. `Nothing`: the pill is not on
     /// the bar until there is something to say.
-    AtRest { Greeting, Date, Weather, Words, Dot, Nothing }
+    AtRest { Greeting, Date, Weather, Words, Icon, Dot, Nothing }
+);
+choice!(
+    /// How quickly hovering over an app on the dock shows its window previews.
+    HoverSpeed { Windows, Instant, Relaxed }
 );
 choice!(
     /// How the virtual desktops look on their island.
@@ -532,6 +536,8 @@ pub struct Bar {
     /// The numbers and small pictures programs put on their icons, such as unread messages.
     pub badges: bool,
     pub previews: Previews,
+    /// How quickly hovering an app shows live window previews.
+    pub hover_speed: HoverSpeed,
     /// Order of windows shown inside hover previews.
     pub preview_order: PreviewOrder,
     /// Show a window whole while pointing at its preview.
@@ -1193,6 +1199,7 @@ impl Default for Bar {
             jumps: true,
             badges: true,
             previews: Previews::Always,
+            hover_speed: HoverSpeed::Windows,
             preview_order: PreviewOrder::Recent,
             peek: false,
             meters: Meters::Full,
@@ -1437,6 +1444,43 @@ impl Config {
         // Up to 0.6 a week began on Monday or on Sunday, whatever Windows said.
         if let Some(monday) = t.get("general").filter(|g| g.get("week").is_none()).and_then(|g| g.get("week_starts_monday")?.as_bool()) {
             c.general.week = if monday { Week::Monday } else { Week::Sunday };
+        }
+        // Migrate v0.6.2 (previous) string `general.size` presets to numeric percentages.
+        if let Some(sz) = t.get("general").and_then(|g| g.get("size")?.as_str()) {
+            c.general.size = match sz.to_ascii_lowercase().as_str() {
+                "small" => 88.0,
+                "normal" => 100.0,
+                "large" => 114.0,
+                "larger" => 130.0,
+                _ => c.general.size,
+            };
+        }
+        // Migrate v0.6.2 `bar.pill_mode` -> `pill.at_rest` when `[pill] at_rest` is absent.
+        if t.get("pill").and_then(|p| p.get("at_rest")).is_none() {
+            if let Some(pm) = t.get("bar").and_then(|b| b.get("pill_mode")?.as_str()) {
+                c.pill.at_rest = match pm.to_ascii_lowercase().as_str() {
+                    "icon" => AtRest::Icon,
+                    "greeting" | "dynamic" => AtRest::Greeting,
+                    _ => c.pill.at_rest,
+                };
+            }
+        }
+        // Migrate v0.6.2 `bar.pill_media` -> `pill.music` when `[pill] music` is absent.
+        if t.get("pill").and_then(|p| p.get("music")).is_none() {
+            if let Some(media) = t.get("bar").and_then(|b| b.get("pill_media")?.as_bool()) {
+                c.pill.music = media;
+            }
+        }
+        // Migrate v0.6.2 `search.apps_view` -> `search.apps_as` when `[search] apps_as` is absent.
+        if t.get("search").and_then(|s| s.get("apps_as")).is_none() {
+            if let Some(av) = t.get("search").and_then(|s| s.get("apps_view")?.as_str()) {
+                c.search.apps_as = match av.to_ascii_lowercase().as_str() {
+                    "category" => AppsAs::Category,
+                    "grid" => AppsAs::Grid,
+                    "list" => AppsAs::List,
+                    _ => c.search.apps_as,
+                };
+            }
         }
         c.repair();
         c
@@ -1878,6 +1922,53 @@ mod tests {
         assert!(status("[status]\nkeyboard = \"always\"").names_keyboard(&[pl]));
         let never = status("[status]\nkeyboard = \"never\"\nkeyboard_pill = 7");
         assert!(!never.names_keyboard(&[pl, en]) && never.keyboard_pill);
+    }
+    #[test]
+    fn loads_v062_config_without_losing_settings() {
+        let old = r#"
+[general]
+language = "vi"
+size = "large"
+week_starts_monday = false
+elevated_keys = false
+
+[bar]
+pill_mode = "icon"
+pill_media = false
+hover_speed = "instant"
+preview_order = "opened"
+lock_layout = true
+start_pins = ["app1", "app2"]
+
+[search]
+apps_view = "category"
+start_pins_expanded = true
+
+[alerts]
+only_windrift = true
+sound = false
+downloads_dir = "D:\\DL"
+
+[ai]
+antigravity_display = "combined"
+"#;
+        let c = Config::parse(old);
+        assert_eq!(c.general.language, "vi");
+        assert_eq!(c.general.size, 114.0);
+        assert_eq!(c.general.week, Week::Sunday);
+        assert!(!c.general.elevated_keys);
+        assert_eq!(c.pill.at_rest, AtRest::Icon);
+        assert!(!c.pill.music);
+        assert_eq!(c.bar.hover_speed, HoverSpeed::Instant);
+        assert_eq!(c.bar.preview_order, PreviewOrder::Opened);
+        assert!(c.bar.locked);
+        assert_eq!(c.bar.start_pins.as_ref().map(|p| p.0.len()), Some(2));
+        assert_eq!(c.search.apps_as, AppsAs::Category);
+        assert!(c.search.start_pins_expanded);
+        assert!(c.alerts.only_windrift);
+        assert!(!c.alerts.sound);
+        assert_eq!(c.alerts.downloads_dir, r"D:\DL");
+        assert_eq!(c.ai.antigravity_display, AntigravityDisplay::Combined);
     }
     #[test]
     fn languages_round_trip() {

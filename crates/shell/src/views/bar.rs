@@ -152,7 +152,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
-            Island::Pill if st.cfg.pill.at_rest == AtRest::Dot => Some(s.label.clone()),
+            Island::Pill if matches!(st.cfg.pill.at_rest, AtRest::Dot | AtRest::Icon) => Some(s.label.clone()),
             Island::Pill if upright => Some(s.detail.clone()),
             _ => None,
         };
@@ -1262,6 +1262,11 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
             // As round as it gets.
+            (AtRest::Icon, _) => {
+                f.gap(13.0);
+                f.add(20.0, |ui, r| super::welcome::mark(ui, r.center(20.0, 20.0)));
+                f.gap(13.0);
+            }
             (AtRest::Dot, _) => f.add(PILL_H, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent)),
             (AtRest::Weather, Some(w)) => {
                 f.gap(16.0);
@@ -1596,6 +1601,7 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
     let sign = |f: &mut Flow, glyph: char| f.add(PILL_H, |ui, r| ui.p.icon(glyph, r, 17.0, c.dim));
     match what {
         Pill::Idle => match (st.cfg.pill.at_rest, &st.weather) {
+            (AtRest::Icon, _) => f.add(PILL_H, |ui, r| super::welcome::mark(ui, r.center(20.0, 20.0))),
             (AtRest::Weather, Some(w)) => {
                 f.gap(8.0);
                 f.text(sky_glyph(w.sky, w.day), 16.0, 400, c.text);
