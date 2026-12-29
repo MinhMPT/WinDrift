@@ -366,6 +366,7 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    last_sound: Option<Instant>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     /// How often in a row not everything could be painted.
@@ -544,6 +545,7 @@ impl App {
             sings: false,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            last_sound: None,
             failed: 0,
             unpainted: 0,
             told: None,
@@ -3143,13 +3145,20 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
-            let play = self.st.cfg.alerts.sound && !n.silent && notify::windows_silenced();
+            let from_windows = n.id != 0 && n.tray.is_none();
+            let silent = n.silent;
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.st.told_on = self.teller();
-            if play {
-                notify::play_sound();
-            }
+            self.chime(silent, from_windows && !notify::windows_silenced());
             self.dirty |= topic::NOTES;
+        }
+    }
+    /// Play the Windows notification sound honoring cooldown, DND/focus, game fullscreen, and native Windows chimes.
+    pub fn chime(&mut self, silent: bool, windows_played: bool) {
+        let now = Instant::now();
+        if should_play_sound(self.st.cfg.alerts.sound, self.quiet(), self.game, silent, windows_played, self.last_sound, now) {
+            self.last_sound = Some(now);
+            notify::play_sound();
         }
     }
     /// Whoever only flashes says nothing, but can be named.
@@ -3897,6 +3906,12 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+const SOUND_COOLDOWN: Duration = Duration::from_secs(1);
+
+fn should_play_sound(enabled: bool, quiet: bool, game: bool, silent: bool, windows_played: bool, last: Option<Instant>, now: Instant) -> bool {
+    enabled && !quiet && !game && !silent && !windows_played && last.is_none_or(|t| now.saturating_duration_since(t) >= SOUND_COOLDOWN)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3995,5 +4010,20 @@ mod tests {
         assert!(!power_source_changed(base, Some(bat(80, true, false, false, Some(240)))));
         assert!(!power_source_changed(base, Some(bat(81, true, false, false, None))));
         assert!(!power_source_changed(None, None));
+    }
+
+    #[test]
+    fn sound_respects_cooldown_quiet_game_silent_and_windows_chime() {
+        let now = Instant::now();
+        let long_ago = now.checked_sub(Duration::from_secs(2));
+        let just_now = now.checked_sub(Duration::from_millis(400));
+        assert!(should_play_sound(true, false, false, false, false, None, now));
+        assert!(should_play_sound(true, false, false, false, false, long_ago, now));
+        assert!(!should_play_sound(false, false, false, false, false, None, now));
+        assert!(!should_play_sound(true, true, false, false, false, None, now));
+        assert!(!should_play_sound(true, false, true, false, false, None, now));
+        assert!(!should_play_sound(true, false, false, true, false, None, now));
+        assert!(!should_play_sound(true, false, false, false, true, None, now));
+        assert!(!should_play_sound(true, false, false, false, false, just_now, now));
     }
 }
