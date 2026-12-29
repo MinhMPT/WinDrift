@@ -480,8 +480,12 @@ pub struct Page {
 }
 
 /// Live window pictures are drawn above our visuals, so a gliding ring would pass behind them.
-fn ring_spring(follow: Option<Spring>, has_thumbs: bool) -> Option<Spring> {
-    follow.filter(|_| !has_thumbs)
+fn ring_spring(follow: Option<Spring>, switcher: Option<Spring>, has_thumbs: bool) -> Option<Spring> {
+    if has_thumbs {
+        switcher
+    } else {
+        follow
+    }
 }
 
 impl Page {
@@ -637,7 +641,7 @@ impl Page {
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
-                let spring = ring_spring(cx.motion.follow(), !self.out.thumbs.is_empty());
+                let spring = ring_spring(cx.motion.follow(), cx.motion.switcher_ring(), !self.out.thumbs.is_empty());
                 self.ring.as_ref().unwrap().go(px(r, k), q * k, spring, Duration::ZERO)?;
             }
             None => {
@@ -1348,11 +1352,12 @@ mod tests {
     }
 
     #[test]
-    fn ring_skips_glide_when_live_thumbnails_are_present() {
-        let s = Some(Spring::new(18.0, 0.9));
-        assert_eq!(ring_spring(s, false), s);
-        assert_eq!(ring_spring(s, true), None);
-        assert_eq!(ring_spring(None, false), None);
-        assert_eq!(ring_spring(None, true), None);
+    fn ring_uses_switcher_spring_when_live_thumbnails_are_present() {
+        let follow = Some(Spring::new(18.0, 0.9));
+        let fast = Some(Spring::new(40.0, 1.0));
+        assert_eq!(ring_spring(follow, fast, false), follow);
+        assert_eq!(ring_spring(follow, fast, true), fast);
+        assert_eq!(ring_spring(None, None, false), None);
+        assert_eq!(ring_spring(None, None, true), None);
     }
 }

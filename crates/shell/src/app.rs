@@ -173,6 +173,39 @@ const SCREEN: &str = "screen.json";
 const HABITS: &str = "habits.json";
 const USAGE: &str = "usage.json";
 
+#[derive(Default)]
+struct RaiseGuard {
+    window_start: Option<Instant>,
+    burst: u8,
+    cooldown_until: Option<Instant>,
+}
+impl RaiseGuard {
+    const WINDOW: Duration = Duration::from_millis(500);
+    const MAX_BURST: u8 = 4;
+    const COOLDOWN: Duration = Duration::from_millis(1500);
+
+    fn reset(&mut self) {
+        self.window_start = None;
+        self.burst = 0;
+        self.cooldown_until = None;
+    }
+    fn allow_reactive(&mut self, now: Instant) -> bool {
+        if self.cooldown_until.is_some_and(|until| now < until) {
+            return false;
+        }
+        if self.window_start.is_none_or(|t| now.saturating_duration_since(t) >= Self::WINDOW) {
+            self.window_start = Some(now);
+            self.burst = 0;
+        }
+        if self.burst >= Self::MAX_BURST {
+            self.cooldown_until = Some(now + Self::COOLDOWN);
+            return false;
+        }
+        self.burst += 1;
+        true
+    }
+}
+
 /// Where the agents of a program come from.
 #[derive(Default)]
 struct AgentsOf {
@@ -369,6 +402,7 @@ pub struct App {
     /// The last notification shown, and when.
     said: (String, Instant),
     last_sound: Option<Instant>,
+    raise_guard: RaiseGuard,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     /// How often in a row not everything could be painted.
@@ -549,6 +583,7 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             last_sound: None,
+            raise_guard: RaiseGuard::default(),
             failed: 0,
             unpainted: 0,
             told: None,
@@ -1737,7 +1772,11 @@ impl App {
                     self.after(Tick::Cover, 300);
                 }
             }
-            Msg::Windows(wins::Change::ZOrder) => self.raise_obscured(),
+            Msg::Windows(wins::Change::ZOrder) => {
+                if self.raise_guard.allow_reactive(Instant::now()) {
+                    self.raise_obscured();
+                }
+            }
             Msg::ElevatedKeys(on) => {
                 self.st.elevated_keys = on;
                 self.dirty |= topic::VIEW;
@@ -2737,6 +2776,7 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.raise_guard.reset();
         self.raise_obscured();
         self.after(Tick::Raise, 100);
         if matches!(self.grab, crate::input::Grab::Start { .. }) {
@@ -2796,6 +2836,11 @@ impl App {
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
+        if switcher {
+            if let Some(s) = self.screen(monitor) {
+                s.raise();
+            }
+        }
         if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
@@ -2817,6 +2862,7 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
+        self.raise_guard.reset();
         self.raise_obscured();
         self.after(Tick::Raise, 100);
         self.shown.panel = Some(Panel { what, monitor, from });
@@ -3013,6 +3059,7 @@ impl App {
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
         self.clear_tray_menu();
+        self.raise_guard.reset();
         self.raise_obscured();
         self.after(Tick::Raise, 100);
         // What was asked for another menu does not belong into this one.
@@ -4035,5 +4082,26 @@ mod tests {
         assert!(!should_play_sound(true, false, false, true, false, None, now));
         assert!(!should_play_sound(true, false, false, false, true, None, now));
         assert!(!should_play_sound(true, false, false, false, false, just_now, now));
+    }
+
+    #[test]
+    fn raise_guard_limits_reactive_bursts_and_recovers_after_cooldown() {
+        let mut g = RaiseGuard::default();
+        let t0 = Instant::now();
+        for i in 0..RaiseGuard::MAX_BURST {
+            assert!(g.allow_reactive(t0 + Duration::from_millis(i as u64 * 50)));
+        }
+        // 5th reactive raise inside WINDOW triggers cooldown.
+        assert!(!g.allow_reactive(t0 + Duration::from_millis(250)));
+        assert!(!g.allow_reactive(t0 + Duration::from_millis(1000)));
+        // After cooldown elapses, raising is allowed again.
+        assert!(g.allow_reactive(t0 + Duration::from_millis(1800)));
+        // Explicit user action resets burst and cooldown immediately.
+        for _ in 0..RaiseGuard::MAX_BURST {
+            g.allow_reactive(t0 + Duration::from_millis(1850));
+        }
+        assert!(!g.allow_reactive(t0 + Duration::from_millis(1860)));
+        g.reset();
+        assert!(g.allow_reactive(t0 + Duration::from_millis(1865)));
     }
 }
