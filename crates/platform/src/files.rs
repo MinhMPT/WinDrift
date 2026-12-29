@@ -44,6 +44,8 @@ pub struct Hit {
     pub name: String,
     pub path: String,
     pub folder: bool,
+    pub size: Option<u64>,
+    pub modified: Option<i64>,
 }
 
 /// Fast 30-second cached local scan of Desktop, Documents, Downloads, and Pictures (fallback/supplement to Windows Search).
@@ -72,7 +74,10 @@ pub fn quick_local(query: &str, max: usize) -> Vec<Hit> {
                         }
                         let path = entry.path().to_string_lossy().into_owned();
                         let folder = entry.file_type().is_ok_and(|t| t.is_dir());
-                        items.push(Hit { name, path, folder });
+                        let meta = entry.metadata().ok();
+                        let size = meta.as_ref().filter(|_| !folder).map(|m| m.len());
+                        let modified = meta.and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
+                        items.push(Hit { name, path, folder, size, modified });
                     }
                 }
             }
@@ -140,7 +145,7 @@ fn find(dir: &str, filter: &str, max: usize) -> Result<Vec<Hit>> {
     let items = dir.CreateItemQueryWithOptions(&o)?.GetItemsAsync(0, 4 * max as u32)?.join()?;
     Ok(items
         .into_iter()
-        .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false) }))
+        .filter_map(|i| Some(Hit { name: i.Name().ok()?.to_string(), path: i.Path().ok()?.to_string(), folder: i.IsOfType(StorageItemTypes::Folder).unwrap_or(false), size: None, modified: None }))
         .filter(|h| of_use(&h.path))
         .take(max)
         .collect())

@@ -131,10 +131,12 @@ fn shown_height(st: &State) -> f32 {
 
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if searching(st) {
-        let list = (st.results.len().min(ROWS) as f32 * ROW).max(CARD + 3.0 * LINE);
+        let best = if st.search_tab == smooth_core::search::SearchTab::All && !st.results.is_empty() { 22.0 } else { 0.0 };
+        let list = (st.results.len().min(ROWS) as f32 * ROW + best).max(CARD + 3.0 * LINE);
         // Enough for any of them, so that it stays as it is while going through the list.
-        let list = st.results.iter().take(ROWS).map(|h| CARD + h.more.len() as f32 * LINE).fold(list, f32::max);
-        return (800.0f32.min(ctx.w - 24.0), PAD + 48.0 + 10.0 + 30.0 + 10.0 + list + 12.0 + 20.0 + PAD);
+        let list = st.results.iter().take(ROWS).map(|h| CARD + (h.more.len() + if h.quick.is_empty() { 0 } else { 1 + h.quick.len() }) as f32 * LINE).fold(list, f32::max);
+        let h = (PAD + 48.0 + 10.0 + 30.0 + 10.0 + list + 12.0 + 20.0 + PAD).min(620.0f32.min(ctx.h - 24.0));
+        return (800.0f32.min(ctx.w - 24.0), h);
     }
     rest(st, ctx)
 }
@@ -548,9 +550,16 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
+    let best_match = st.search_tab == smooth_core::search::SearchTab::All && !st.results.is_empty();
     for (i, h) in st.results.iter().take(ROWS).enumerate() {
+        if i == 0 && best_match {
+            ui.text(tr("Best match"), a.cut_top(22.0).inset(4.0, 0.0), 11.5, 600, c.accent);
+        }
         let r = a.cut_top(ROW);
         let q = r.inset(0.0, 1.5);
+        if i == 0 && best_match && st.selected != 0 {
+            ui.plate(q, 13.0, c.card);
+        }
         if i == st.selected {
             ui.out.ring = Some((q, 13.0));
         }
@@ -600,6 +609,22 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
         ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+    }
+    if !h.quick.is_empty() && side.h >= 22.0 + LINE {
+        side.cut_top(8.0);
+        ui.text(tr("Quick access"), side.cut_top(20.0).inset(6.0, 0.0), 11.5, 600, c.dim);
+        for (gl, l, act) in &h.quick {
+            if side.h < LINE {
+                break;
+            }
+            side.cut_top(2.0);
+            let mut r = side.cut_top(30.0);
+            ui.spot(r, l, 10.0, act.clone());
+            r.cut_left(10.0);
+            ui.p.icon(*gl, r.cut_left(18.0), 14.0, c.dim);
+            r.cut_left(10.0);
+            ui.text(l, r, 12.5, 400, c.text);
+        }
     }
 }
 

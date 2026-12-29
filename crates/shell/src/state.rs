@@ -467,6 +467,8 @@ pub struct Hit {
     pub kind: &'static str,
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
+    /// Quick-access sub-pages or shortcuts shown in the detail pane.
+    pub quick: Vec<(char, &'static str, Act)>,
     pub score: i32,
 }
 

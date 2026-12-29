@@ -130,7 +130,7 @@ fn parse(data: &[u8], max: usize) -> Option<Vec<Hit>> {
             continue;
         }
         if let Some(name) = file.file_name() {
-            hits.push(Hit { name: name.to_str()?.into(), path, folder: dword(item, 0)? & 1 != 0 });
+            hits.push(Hit { name: name.to_str()?.into(), path, folder: dword(item, 0)? & 1 != 0, size: None, modified: None });
         }
     }
     Some(hits)
@@ -157,7 +157,7 @@ mod tests {
             data.extend(4u32.to_le_bytes());
             data.extend(r"C:\".encode_utf16().chain([last, 0]).flat_map(u16::to_le_bytes));
         }
-        assert_eq!(parse(&data, 2), Some(vec![Hit { name: "x".into(), path: r"C:\x".into(), folder: false }]));
+        assert_eq!(parse(&data, 2), Some(vec![Hit { name: "x".into(), path: r"C:\x".into(), folder: false, size: None, modified: None }]));
     }
 
     #[test]
@@ -173,7 +173,7 @@ mod tests {
         let header = [1, 1, 0, FULL_PATH_AND_NAME, 14, 1, 28, path.encode_utf16().count() as u32];
         let mut data: Vec<_> = header.into_iter().flat_map(u32::to_le_bytes).collect();
         data.extend(path.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
-        assert_eq!(parse(&data, 1), Some(vec![Hit { name: "Łódź".into(), path: path.into(), folder: true }]));
+        assert_eq!(parse(&data, 1), Some(vec![Hit { name: "Łódź".into(), path: path.into(), folder: true, size: None, modified: None }]));
         assert_eq!(parse(&data, 0), None);
         for n in 0..data.len() {
             assert_eq!(parse(&data[..n], 1), None);

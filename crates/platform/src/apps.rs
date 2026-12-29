@@ -564,6 +564,15 @@ pub fn launch(id: &str, admin: bool) -> bool {
         return crate::util::open(id);
     }
     let direct = id.contains(":\\");
+    if admin && direct {
+        let low = id.to_ascii_lowercase();
+        if low.ends_with(".msc") {
+            return crate::util::run("mmc.exe", id, true);
+        }
+        if low.ends_with(".cpl") {
+            return crate::util::run("control.exe", id, true);
+        }
+    }
     if admin && !direct {
         // Only a real program can be started as administrator.
         let (target, args) = behind(id);

@@ -1075,3 +1075,6 @@ Start layout = Bố cục Start
 Smooth = Smooth
 Windows 11 = Windows 11
 View = Chế độ xem
+Best match = Khớp nhất
+Quick access = Mở nhanh
+WinDrift Settings = Cài đặt WinDrift
