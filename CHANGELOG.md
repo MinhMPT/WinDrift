@@ -8,7 +8,7 @@ those who use WinDrift: what they will notice, in plain words.
 ### New
 
 - Automatic browser download progress in the pill and a new **Downloads** floating panel + **Home → Downloads** tab (`Notifications | Stash | Downloads | To do`, configurable in **Settings → Home panel**): detects active and completed downloads from Chromium browsers, Firefox, Opera, Cốc Cốc, and others without browser extensions, reads total size/`%` when available (with speed fallback), prioritizes download status over playing media on the pill, and pops out on completion with direct open/reveal actions.
-- Windows 11-style Start Search: filter tabs (**All / Settings / Apps / Documents / Web**, cycle with `Tab`), **Settings** always prioritized ahead of **Apps** when matching, taller `620px` search window, scrollable grouped results (**Best match**, **Settings**, **Apps**, **Documents**, **Folders**, **Commands**, **Open windows**, **Web**), richer right-hand details pane with **Quick access** shortcuts (related Settings/Control Panel sub-pages and Windows Jump List items for apps), 50+ Windows Settings / Control Panel / system tools with English and accentless Vietnamese keywords, frecency ranking for apps, and cached quick search for `Desktop`/`Downloads`/`Documents`.
+- Windows 11-style Start Search: filter tabs (**All / Settings / Apps / Documents / Web**, cycle with `Tab`), **Settings** (`Cài đặt`) now opens Windows Settings (`ms-settings:`) and always ranks ahead of **Apps** when matching (WinDrift's own settings remain under **WinDrift Settings**), taller `620px` search window, prominent **Best match** row, scrollable grouped results, richer right-hand details pane with **Quick access** shortcuts (related Settings/Control Panel sub-pages and Windows Jump List items for apps), direct path/env/URI & Run command execution (`%LOCALAPPDATA%`, `ncpa.cpl`, `devmgmt.msc`, `dxdiag`, `winver`, etc.), `Run as administrator` (`Ctrl+Enter`) for system tools, 65+ Windows Settings / Control Panel / system tools with English and accentless Vietnamese keywords, frecency ranking for apps, and cached quick search for `Desktop`/`Downloads`/`Documents`.
 - Temporary dismiss button (`×`) on the Home media card: pauses playback and hides the track from both the pill and Home menu until you return to the playing app/browser tab, resume playback, or switch tracks/sources.
 - Improved Calendar picker in **Home → Calendar**: separate **Week / Month** toggle button, clickable title switching between **Days → 12 Months → 12 Years**, and **Today** reset.
 
@@ -19,6 +19,7 @@ those who use WinDrift: what they will notice, in plain words.
 ### Fixed
 
 - Fixed a UTC vs. local timezone mismatch in download tracking that could cause browser DB progress metadata and completed files to be missed in non-UTC timezones (e.g. UTC+7).
+- Fixed Control Panel `.cpl` and MMC `.msc` search/quick-access items (such as `ncpa.cpl` and `devmgmt.msc`) failing with "no app associated" by launching them through `control.exe` and `mmc.exe`.
 
 ## 0.6.1
 

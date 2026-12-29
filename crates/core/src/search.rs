@@ -161,6 +161,41 @@ pub fn encode(s: &str) -> String {
     s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+/// Expand Windows `%VAR%` prefixes and detect direct filesystem paths (`C:\...`, `\\server\...`).
+pub fn expand_env_path(q: &str) -> Option<String> {
+    let q = q.trim().trim_matches('"');
+    if q.is_empty() {
+        return None;
+    }
+    let bytes = q.as_bytes();
+    let is_drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/');
+    if is_drive || q.starts_with(r"\\") {
+        return Some(q.replace('/', "\\"));
+    }
+    if let Some(rest) = q.strip_prefix('%') {
+        let end = rest.find('%')?;
+        let var = &rest[..end];
+        let tail = &rest[end + 1..];
+        let allowed = ["USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "WINDIR", "SYSTEMROOT", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA"];
+        if allowed.iter().any(|v| v.eq_ignore_ascii_case(var)) {
+            if let Ok(val) = std::env::var(var) {
+                return Some(format!("{val}{tail}").replace('/', "\\"));
+            }
+        }
+    }
+    None
+}
+
+/// Whether `q` is a Windows Settings / shell / Defender URI.
+pub fn is_windows_uri(q: &str) -> bool {
+    let q = q.trim();
+    if q.contains(char::is_whitespace) {
+        return false;
+    }
+    let low = q.to_ascii_lowercase();
+    low == "windowsdefender:" || ["ms-settings:", "shell:", "windowsdefender:"].iter().any(|p| low.starts_with(p) && low.len() > p.len())
+}
+
 /// `example.com/x` typed into search is an address, `file.txt` is not.
 pub fn as_url(q: &str) -> Option<String> {
     let q = q.trim();
@@ -217,6 +252,21 @@ mod tests {
         assert_eq!(SearchTab::All.step(1), SearchTab::Settings);
         assert_eq!(SearchTab::All.step(-1), SearchTab::Web);
         assert_eq!(SearchTab::Web.step(1), SearchTab::All);
+    }
+
+    #[test]
+    fn env_paths_and_windows_uris() {
+        assert!(is_windows_uri("ms-settings:display"));
+        assert!(is_windows_uri("shell:startup"));
+        assert!(is_windows_uri("windowsdefender:"));
+        assert!(!is_windows_uri("ms-settings:"));
+        assert!(!is_windows_uri("ms-settings: bad"));
+        assert_eq!(expand_env_path(r"C:\Windows\System32").as_deref(), Some(r"C:\Windows\System32"));
+        assert_eq!(expand_env_path(r"\\server\share").as_deref(), Some(r"\\server\share"));
+        assert!(expand_env_path("notepad.exe").is_none());
+        if let Ok(val) = std::env::var("WINDIR") {
+            assert_eq!(expand_env_path(r"%WINDIR%\System32"), Some(format!(r"{val}\System32")));
+        }
     }
 
     #[test]

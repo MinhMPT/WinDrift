@@ -27,6 +27,7 @@ const OVERLAY_COLS: usize = 5;
 const OVERLAY_TILE: f32 = 96.0;
 const SEARCH_W: f32 = 840.0;
 const SEARCH_H: f32 = 620.0;
+const BEST_ROW: f32 = 56.0;
 const SEARCH_ROW: f32 = 48.0;
 const SEARCH_HEAD: f32 = 26.0;
 const LINE: f32 = 34.0;
@@ -574,7 +575,13 @@ fn results(ui: &mut Ui, mut a: Rect) {
         ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Search));
         return;
     }
-    let body_h: f32 = sections.iter().map(|s| SEARCH_HEAD + s.items.len() as f32 * SEARCH_ROW + 4.0).sum();
+    let body_h: f32 = sections
+        .iter()
+        .map(|s| {
+            let rh = if s.group == smooth_core::search::SearchGroup::BestMatch { BEST_ROW } else { SEARCH_ROW };
+            SEARCH_HEAD + s.items.len() as f32 * rh + 4.0
+        })
+        .sum();
     ui.out.body = Some((a, body_h));
 
     let chosen_pos = st.selected.min(visible.len().saturating_sub(1));
@@ -684,12 +691,17 @@ fn results_body(ui: &mut Ui, mut a: Rect) {
     let total: usize = sections.iter().map(|s| s.items.len()).sum();
     let selected = st.selected.min(total.saturating_sub(1));
     for sec in sections {
+        let is_best = sec.group == smooth_core::search::SearchGroup::BestMatch;
+        let row_h = if is_best { BEST_ROW } else { SEARCH_ROW };
         ui.text(crate::search::group_label(sec.group), a.cut_top(SEARCH_HEAD).inset(8.0, 0.0), 11.5, 600, c.faint);
         for real_idx in sec.items {
             let Some(h) = st.results.get(real_idx) else { continue };
-            let r = a.cut_top(SEARCH_ROW);
+            let r = a.cut_top(row_h);
             let q = r.inset(2.0, 1.5);
             let is_sel = flat == selected;
+            if is_best && !is_sel {
+                ui.p.fill(q, 12.0, c.card);
+            }
             if is_sel {
                 ui.out.ring = Some((q, 12.0));
             }
@@ -701,16 +713,18 @@ fn results_body(ui: &mut Ui, mut a: Rect) {
                 _ => Act::None,
             };
             let mut row = q.inset(10.0, 0.0);
-            ui.picture(&h.icon, row.cut_left(28.0).center(26.0, 26.0));
+            let icon_sz = if is_best { 32.0 } else { 26.0 };
+            ui.picture(&h.icon, row.cut_left(icon_sz + 2.0).center(icon_sz, icon_sz));
             row.cut_left(10.0);
             let kw = ui.p.measure(h.kind, 11.0, 400) + 4.0;
             ui.right(h.kind, row.cut_right(kw), 11.0, 400, c.faint);
             row.cut_right(8.0);
             if h.sub.is_empty() {
-                ui.text(&h.title, row, 13.0, 600, c.text);
+                ui.text(&h.title, row, if is_best { 14.0 } else { 13.0 }, 600, c.text);
             } else {
-                ui.text(&h.title, rect(row.x, row.y + 4.0, row.w, 20.0), 13.0, 600, c.text);
-                ui.text(&h.sub, rect(row.x, row.y + 23.0, row.w, 16.0), 11.5, 400, c.dim);
+                let top_off = if is_best { 7.0 } else { 4.0 };
+                ui.text(&h.title, rect(row.x, row.y + top_off, row.w, 20.0), if is_best { 14.0 } else { 13.0 }, 600, c.text);
+                ui.text(&h.sub, rect(row.x, row.y + top_off + 19.0, row.w, 16.0), 11.5, 400, c.dim);
             }
             flat += 1;
         }

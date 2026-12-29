@@ -274,12 +274,27 @@ fn shell_execute_via_explorer(target: &str, args: &str, dir: &str, verb: &str) -
     res.is_ok()
 }
 
+/// Normalize `.cpl` and `.msc` targets so Explorer/ShellExecute never fails with "no app associated".
+pub fn normalize_shell_target<'a>(target: &'a str, args: &'a str) -> (&'a str, &'a str) {
+    if args.is_empty() {
+        let low = target.trim().to_ascii_lowercase();
+        if low.ends_with(".cpl") {
+            return ("control.exe", target.trim());
+        }
+        if low.ends_with(".msc") {
+            return ("mmc.exe", target.trim());
+        }
+    }
+    (target, args)
+}
+
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
 pub fn open(target: &str) -> bool {
     run(target, "", false)
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
-    let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let (target, args) = normalize_shell_target(target, args);
+    let dir = if target.contains(['\\', '/']) { std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default() } else { String::new() };
     let verb = if admin { "runas" } else { "open" };
     if shell_execute_via_explorer(target, args, &dir, verb) {
         return true;
@@ -448,6 +463,18 @@ mod tests {
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
+    }
+    #[test]
+    fn normalizes_cpl_and_msc_targets() {
+        assert_eq!(super::normalize_shell_target("ncpa.cpl", ""), ("control.exe", "ncpa.cpl"));
+        assert_eq!(super::normalize_shell_target(r"C:\Windows\System32\appwiz.cpl", ""), ("control.exe", r"C:\Windows\System32\appwiz.cpl"));
+        assert_eq!(super::normalize_shell_target("powercfg.cpl", ""), ("control.exe", "powercfg.cpl"));
+        assert_eq!(super::normalize_shell_target("devmgmt.msc", ""), ("mmc.exe", "devmgmt.msc"));
+        assert_eq!(super::normalize_shell_target("DISKMGMT.MSC", ""), ("mmc.exe", "DISKMGMT.MSC"));
+        assert_eq!(super::normalize_shell_target("wf.msc", ""), ("mmc.exe", "wf.msc"));
+        assert_eq!(super::normalize_shell_target("control.exe", "ncpa.cpl"), ("control.exe", "ncpa.cpl"));
+        assert_eq!(super::normalize_shell_target("ms-settings:sound", ""), ("ms-settings:sound", ""));
+        assert_eq!(super::normalize_shell_target("notepad.exe", ""), ("notepad.exe", ""));
     }
     #[test]
     fn sums() {
