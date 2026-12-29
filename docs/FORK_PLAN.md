@@ -12,7 +12,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 | Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
 | Tag chính thức | `v0.6.0` (commit `f8599a8`) |
 | Commit gốc ngay trước bản local | `f8599a8` — *Version 0.6.0* |
-| Nhánh làm việc local | `main` *(đã merge `merge/upstream-v0.6.0` tại `b6e7f77`, tag `v0.6.0` trên `origin` tại `b6e7f77`, cập nhật `CHANGELOG.md` tại `51c7681`, tag `v0.6.1` trên `origin` tại `c4dbb28`)* |
+| Nhánh làm việc local | `main` *(đã merge `merge/upstream-v0.6.0` tại `b6e7f77`, tag `v0.6.0` tại `b6e7f77`, cập nhật `CHANGELOG.md` tại `51c7681`, `v0.6.1` tại `6e64d7a`, `v0.6.2` từ `564b2b8`)* |
 | Các commit local trước merge (`54532c4..59a2ad1`) | `e5517fb`, `a9bed72`, `ae593f2`, `fc391a6`, `efec6ce`, `e0705b0`, `74c33fd`, `59a2ad1` |
 | Tổng thay đổi gốc trước merge (`54532c4..59a2ad1`) | `70 files changed` |
 | Tổng thay đổi từ upstream `v0.6.0` (`f8599a8..HEAD`) | `91 files changed, 9749 insertions(+), 8971 deletions(-)` *(chưa tính chỉnh sửa hiện tại trên `docs/FORK_PLAN.md`)* |
@@ -36,7 +36,8 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 - `fd8ac4f` — *Restore v0.6.0 Start button 90-degree rotation animation*: khôi phục `Page::turned` / `Page::turn()` trong `surface.rs` và gọi lại trên `Island::Apps` trong `overlay.rs` để logo 4 ô Start xoay 90° quanh tâm bằng spring `motion.panel()` khi mở/đóng Start menu giống bản gốc `v0.6.0`.
 - `4acb3b7` — *Keep WinDrift above pinned-on-top windows while preserving auto-hide*: bắt `WM_WINDOWPOSCHANGED` (`Ev::ZOrder`, chặn tự kích hoạt bằng cờ `RAISING`), thêm `win::obscured()` duyệt `GW_HWNDPREV` bỏ qua cửa sổ ẩn/cloaked/rỗng của app khác, thêm `RaiseGuard` + `Tick::Raise` chống ping-pong CPU và gọi `raise()` khi mở `open` / `open_soft` / `open_menu` / `Change::Foreground` / `ACTIVATED` (vẫn giữ nguyên auto-hide `Hide::Always`/`Hide::Covered`, game fullscreen và menu chuột phải tray).
 - `f029ca0` — *Track EVENT_OBJECT_REORDER and window bands to stay above TaskBarHero*: chuyển sang hook `EVENT_OBJECT_REORDER` toàn hệ thống trong `wins.rs`, lọc `win::obscured()` theo `GetWindowBand` (bỏ qua cửa sổ hệ thống `band=16` `ThumbnailDeviceHelperWnd`, cửa sổ `1×1`, không giao cắt, `Shell_TrayWnd`), nâng ngay không qua cooldown và duy trì `Tick::Raise` `100ms` khi có panel/menu đang mở (tự tắt hoàn toàn khi đóng để giữ 0% CPU lúc nhàn rỗi).
-- `c4dbb28` *(tag `v0.6.1`)* — *Release v0.6.1: clipboard text transforms, notification replies, and swipe-to-dismiss*: bổ sung `crates/core/src/clip_fix.rs` (12 phép biến đổi chia 3 nhóm, nút **Biến đổi** + submenu chuột phải + `Ctrl+T`), mở rộng `toast.rs` & `notify.rs` (`scenario`, `<input type="text"|"selection">`, `<action>`, tra cứu `ToastActivatorCLSID` an toàn & `Cmd::Invoke` qua `INotificationActivationCallback` / `Launcher::LaunchUriAsync`), giao diện nút hành động/trả lời nhanh trên Pill (`What::Note(id)`) và Home → Thông báo (nới chiều cao danh sách `186px → 250px`), và kéo vuốt chuột trên Pill về phía mép dock (xuống ở Bottom / lên ở Top) để đóng thông báo.
+- `6e64d7a` *(tag `v0.6.1`)* — *Release v0.6.1: clipboard text transforms, notification replies, and swipe-to-dismiss*: bổ sung `crates/core/src/clip_fix.rs` (12 phép biến đổi chia 3 nhóm, nút **Biến đổi** + submenu chuột phải + `Ctrl+T`), mở rộng `toast.rs` & `notify.rs` (`scenario`, `<input type="text"|"selection">`, `<action>`, tra cứu `ToastActivatorCLSID` an toàn & `Cmd::Invoke` qua `INotificationActivationCallback` / `Launcher::LaunchUriAsync`), giao diện nút hành động/trả lời nhanh trên Pill (`What::Note(id)`) và Home → Thông báo (nới chiều cao danh sách `186px → 250px`), và kéo vuốt chuột trên Pill về phía mép dock (xuống ở Bottom / lên ở Top) để đóng thông báo.
+- `564b2b8` *(phát hành trong `v0.6.2`)* — *Fix v0.6.1: remove SignPath, add download progress, upgrade Start search, and add calendar picker*: gỡ bỏ hoàn toàn SignPath, thêm theo dõi tiến trình tải xuống trình duyệt + panel `Downloads`, nâng cấp Start Search kiểu Windows 11 Search, và thêm bộ chọn nhanh tháng/năm trong Lịch (Home menu).
 
 > **Lưu ý git:** Repo local đã cấu hình remote `upstream` (`https://github.com/fursonek/smooth.git`). Khi cần kéo bản mới từ repo chính thức, chạy bước 2 ở [Mục 3](#3-quy-trình-so-sánh--merge-khi-bản-chính-thức-cập-nhật).
 
@@ -155,16 +156,16 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
     - **Giữ cố định & vuốt đóng:** thông báo `incomingCall` / `alarm` / `reminder` được giữ cố định trên Pill cho tới khi người dùng bấm xử lý hoặc đóng (vẫn tôn trọng DND, Focus timer và game fullscreen), kèm thao tác kéo vuốt chuột trên Pill về phía mép dock (xuống ở Bottom / lên ở Top) để đóng nhanh.
     - **File chính:** `Cargo.toml`, `Cargo.lock`, `crates/core/src/toast.rs`, `crates/core/src/lang/vi.txt`, `crates/platform/examples/probe.rs`, `crates/platform/src/notify.rs`, `crates/shell/src/acts.rs`, `crates/shell/src/app.rs`, `crates/shell/src/input.rs`, `crates/shell/src/overlay.rs`, `crates/shell/src/render.rs`, `crates/shell/src/state.rs`, `crates/shell/src/views/bar.rs`, `crates/shell/src/views/home.rs`, `crates/shell/src/views/menu.rs`, `crates/shell/src/views/mod.rs`.
 
-17. **Tự động hiển thị tiến trình tải xuống từ mọi trình duyệt** *(bản sửa lỗi v0.6.1)*
+17. **Tự động hiển thị tiến trình tải xuống từ mọi trình duyệt** *(v0.6.2)*
     - **Core (`crates/core/src/downloads.rs`):** tracker thuần Rust theo dõi file tạm trình duyệt (`.crdownload`, `.part`, `.opdownload`, `.download`, `.partial`, `.tmp` khi tăng kích thước/khớp DB), xử lý `Unconfirmed <digits>.crdownload`, cặp placeholder 0 byte của Firefox, tốc độ trung bình động (EMA), phát hiện hoàn tất/hủy, `dismiss`/`clear_completed`.
     - **Platform (`crates/platform/src/downloads.rs`):** theo dõi `FOLDERID_Downloads` + thư mục bổ sung bằng `FindFirstChangeNotificationW` (`INFINITE` khi rảnh để giữ 0% CPU, `500ms` khi đang tải), đọc read-only bản sao an toàn của Chromium `History` / Firefox `places.sqlite` (cờ share read/write/delete, giới hạn 64 MB) qua `winsqlite3` để lấy tổng dung lượng & `%`.
     - **UI & cài đặt:** hiển thị `Pill::Download` trên mọi `PillMode`, bấm mở panel nổi `What::Downloads` (hoặc mở trực tiếp file khi 1 file vừa tải xong), kèm nút mở thư mục & công tắc `alerts.downloads` + ô `alerts.downloads_dir` trong **Settings → Notifications**.
 
-18. **Cải thiện tìm kiếm Start kiểu Windows 11 Search** *(bản sửa lỗi v0.6.1)*
+18. **Cải thiện tìm kiếm Start kiểu Windows 11 Search** *(v0.6.2)*
     - **Core & Platform:** thêm `SearchTab` (`All`/`Apps`/`Documents`/`Settings`/`Web`), `SearchGroup`, `score_file` (ưu tiên trùng tên gốc + ngày sửa + tiếng Việt không dấu), metadata `size`/`modified` cho `files::Hit`, và cache `files::quick_local` (`Desktop`/`Downloads`/`Documents`, TTL 30s) kết hợp Windows Search Indexer.
     - **Shell & UI:** mở rộng `PAGES` lên 50+ mục Windows Settings / Control Panel / công cụ hệ thống kèm từ khóa tiếng Anh & tiếng Việt không dấu, cộng điểm `frecency` cho ứng dụng, thanh tab lọc (`Tab`/`Shift+Tab`), danh sách trái cuộn được chia nhóm (~30 mục), và pane chi tiết bên phải hiển thị đầy đủ metadata & tác vụ nhanh.
 
-19. **Bộ chọn ngày/tháng/năm nâng cao trong Lịch (Home menu)** *(bản sửa lỗi v0.6.1)*
+19. **Bộ chọn ngày/tháng/năm nâng cao trong Lịch (Home menu)** *(v0.6.2)*
     - Tách riêng nút chevron thu gọn/mở rộng chế độ **Tuần ↔ Tháng** (`Act::Month`).
     - Bấm tiêu đề **Tháng Năm** chuyển cấp `Days → Months (4×3) → Years (4×3)` kèm `<`/`>` nhảy từng tháng/tuần, năm hoặc 12 năm; chọn tháng tự mở lưới cả tháng để chọn đúng ngày ngay, nút **Hôm nay** quay về đúng ngày hiện tại.
 
