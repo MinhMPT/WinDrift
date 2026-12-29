@@ -117,51 +117,115 @@ fn new_ones(known: &[(App, bool)], found: Vec<(App, bool)>) -> Vec<(App, bool)> 
     out
 }
 
-/// Fill in the folders and `.lnk` shortcut paths of the Start menu. The app list of Windows does not tell them, only the shortcuts it is made of.
-pub fn sort_into_folders(apps: &mut [App]) {
-    // As Windows shows it, which can be in another language than on the disk.
-    let shown = |p: &Path| item(&p.to_string_lossy()).and_then(|i| unsafe { i.GetDisplayName(SIGDN_NORMALDISPLAY) }).map(take).ok();
-    fn walk(at: &Path, folder: Option<&str>, depth: u32, shown: &dyn Fn(&Path) -> Option<String>, skip: &[PathBuf], out: &mut Vec<(String, Option<String>, String)>) {
-        for f in std::fs::read_dir(at).into_iter().flatten().flatten() {
-            let p = f.path();
-            if f.file_type().is_ok_and(|t| t.is_dir()) {
-                if depth < 5 && !skip.contains(&p) {
-                    // Windows shows one level: what is in a folder of a folder is in the first one.
-                    let name = folder.map(str::to_string).or_else(|| shown(&p));
-                    walk(&p, name.as_deref(), depth + 1, shown, skip, out);
+/// Attach Start Menu\Programs `.lnk` shortcut paths to installed apps, and group
+/// subfolder shortcuts (e.g. WinRAR, Node.js, Git) by their immediate subfolder name
+/// so Windows 11 Start can display them as expandable folder tiles.
+fn collect_lnks(dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_lnks(&p, out);
+        } else if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+            let base = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            if !base.is_empty() {
+                out.push((base, p));
+            }
+        }
+    }
+}
+
+fn should_skip_start_folder(name: &str) -> bool {
+    const SKIP: &[&str] = &[
+        "startup",
+        "accessibility",
+        "accessories",
+        "system tools",
+        "administrative tools",
+        "maintenance",
+        "windows accessories",
+        "windows administrative tools",
+        "windows ease of access",
+        "windows system",
+    ];
+    SKIP.iter().any(|s| name.eq_ignore_ascii_case(s))
+}
+
+fn merge_start_menu_folders(apps: &mut Vec<App>, add_missing: bool) {
+    let shared_host = |t: &str| {
+        let l = t.to_lowercase();
+        l.ends_with("\\cmd.exe") || l.ends_with("\\powershell.exe") || l.ends_with("\\msiexec.exe") || l.ends_with("\\explorer.exe") || l.ends_with("\\wt.exe")
+    };
+    let find_match = |apps: &Vec<App>, target_l: &str, name_key: &str| -> Option<usize> {
+        if !target_l.is_empty() && !shared_host(target_l) {
+            if let Some(i) = apps.iter().position(|a| !a.target.is_empty() && a.target.to_lowercase() == target_l) {
+                return Some(i);
+            }
+        }
+        apps.iter().position(|a| a.name.to_lowercase() == name_key)
+    };
+    let roots = [
+        std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs")),
+        std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join(r"Microsoft\Windows\Start Menu\Programs")),
+    ];
+    let mut seen_entries: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    for root in roots.into_iter().flatten() {
+        let Ok(entries) = std::fs::read_dir(&root) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
+                    let base = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                    if base.is_empty() {
+                        continue;
+                    }
+                    let lnk_str = path.to_string_lossy().into_owned();
+                    let target_l = link_target(&lnk_str).unwrap_or_default().to_lowercase();
+                    let name_key = base.to_lowercase();
+                    if let Some(idx) = find_match(apps, &target_l, &name_key) {
+                        if apps[idx].shortcut.is_empty() {
+                            apps[idx].shortcut = lnk_str;
+                        }
+                    }
                 }
-            } else if p.extension().is_some_and(|e| ["lnk", "url", "appref-ms"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
-                let path = p.to_string_lossy().into_owned();
-                out.extend(shown(&p).map(|n| (n, folder.map(str::to_string), path)));
+                continue;
+            }
+            let dir_name = entry.file_name().to_string_lossy().into_owned();
+            let mut lnks: Vec<(String, PathBuf)> = vec![];
+            collect_lnks(&path, &mut lnks);
+            let group = !should_skip_start_folder(&dir_name) && lnks.len() >= 2;
+            let dir_key = dir_name.to_lowercase();
+            for (base, lnk_path) in lnks {
+                let name_key = base.to_lowercase();
+                if group && !seen_entries.insert((dir_key.clone(), name_key.clone())) {
+                    continue;
+                }
+                let lnk_str = lnk_path.to_string_lossy().into_owned();
+                let target = link_target(&lnk_str).unwrap_or_default();
+                let target_l = target.to_lowercase();
+                if let Some(idx) = find_match(apps, &target_l, &name_key) {
+                    if apps[idx].shortcut.is_empty() {
+                        apps[idx].shortcut = lnk_str;
+                    }
+                    if group && apps[idx].folder.is_empty() {
+                        apps[idx].folder = dir_name.clone();
+                    }
+                } else if add_missing && group {
+                    apps.push(App { id: lnk_str.clone(), name: base, target, shared: shared_host(&target_l), place: String::new(), folder: dir_name.clone(), shortcut: lnk_str, remove: Remove::No });
+                }
             }
         }
     }
-    // What starts with Windows is not in its list.
-    let skip: Vec<PathBuf> = [&FOLDERID_Startup, &FOLDERID_CommonStartup].into_iter().filter_map(known_dir).collect();
-    let mut out = vec![];
-    for root in [&FOLDERID_CommonPrograms, &FOLDERID_Programs].into_iter().filter_map(known_dir) {
-        walk(&root, None, 0, &shown, &skip, &mut out);
+}
+
+/// Fill in the folders and `.lnk` shortcut paths of the Start menu matching `previous`.
+pub fn sort_into_folders(apps: &mut Vec<App>) {
+    for a in apps.iter_mut() {
+        a.folder.clear();
     }
-    let mut shortcuts = std::collections::HashMap::<String, String>::new();
-    let folder_pairs: Vec<(String, Option<String>)> = out
-        .into_iter()
-        .map(|(n, f, p)| {
-            if p.to_ascii_lowercase().ends_with(".lnk") {
-                shortcuts.entry(n.to_lowercase()).or_insert(p);
-            }
-            (n, f)
-        })
-        .collect();
-    let homes = smooth_core::applist::homes(folder_pairs);
-    for a in apps.iter_mut().filter(|a| !a.id.contains('!')) {
-        let key = a.name.to_lowercase();
-        a.folder = homes.get(&key).cloned().unwrap_or_default();
-        if a.shortcut.is_empty() {
-            if let Some(s) = shortcuts.get(&key) {
-                a.shortcut = s.clone();
-            }
-        }
-    }
+    merge_start_menu_folders(apps, true);
+    apps.sort_by_key(|a| a.name.to_lowercase());
+    apps.dedup_by(|a, b| a.id.eq_ignore_ascii_case(&b.id));
 }
 
 /// Everything in the Start menu's app list, and the programs on the desktop.

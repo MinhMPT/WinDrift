@@ -641,11 +641,11 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Desktops => return desks(f, st),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
-            f.gap(6.0);
+            f.gap(4.0);
             let chunk_alt = |f: &mut Flow, label: &str, detail: String, tip: Option<String>, act: Act, alt: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
-                let side = if f.down { 7.0 } else { 9.0 };
+                let side = if f.down { 4.5 } else { 5.0 };
                 f.gap(side);
                 draw(f);
                 f.gap(side);
@@ -679,7 +679,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let words: Vec<_> = rings.iter().map(|(d, v)| format!("{} {}", d.name, smooth_core::i18n::percent(*v))).collect();
                 chunk(f, "Bluetooth", words.join(comma()), Some(words.join(" · ")), Act::Toggle(What::Quick(Quick::Bluetooth)), &mut |f| {
                     for (n, (d, v)) in rings.iter().enumerate() {
-                        f.gap(if n > 0 { 7.0 } else { 0.0 });
+                        f.gap(if n > 0 { 5.0 } else { 0.0 });
                         f.add(20.0, |ui, r| {
                             let col = device_color(*v, &c);
                             ui.p.ring(r.cx(), r.cy(), 9.0, 2.0, *v as f32 / 100.0, col, c.track);
@@ -721,7 +721,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     chunk_alt(f, label, detail, tip, Act::Toggle(What::Quick(Quick::Main)), alt, &mut |f| {
                         for (n, s) in group.iter().enumerate() {
                             if n > 0 {
-                                f.gap(if matches!(group[n - 1], Symbol::Microphone | Symbol::Camera) { 7.0 } else { 8.0 });
+                                f.gap(if matches!(group[n - 1], Symbol::Microphone | Symbol::Camera) { 5.0 } else { 6.0 });
                             }
                             match (s, &st.battery) {
                                 (Symbol::Microphone, _) => f.icon(g::MIC, 13.0, c.warn),
@@ -752,9 +752,9 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             // All of a date in numbers is too long for an upright bar.
             let date = st.bar_date(if f.down && st.cfg.status.date != DateShows::Off { DateShows::Day } else { st.cfg.status.date });
             // With everything hidden there would be no island left to click on.
-            let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty() && f.x == 6.0;
+            let clock = st.cfg.status.shows(Symbol::Clock) || date.is_empty() && f.x == 4.0;
             if !clock && date.is_empty() {
-                f.gap(6.0);
+                f.gap(4.0);
                 return;
             }
             let long = st.long_date(day) + &st.second(day).map_or(String::new(), |d| format!(" · {}", d.full));
@@ -783,12 +783,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     }
                     if !date.is_empty() {
                         f.text(&date, 13.0, 400, c.dim);
-                        f.gap(7.0);
+                        f.gap(5.0);
                     }
                     f.sized(&time, &like, 13.5, 600, c.text);
                 },
             );
-            f.gap(6.0);
+            f.gap(4.0);
             return;
         }
         _ => {}

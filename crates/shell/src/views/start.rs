@@ -22,8 +22,8 @@ const OVERLAY_COLS: usize = 5;
 const OVERLAY_TILE: f32 = 96.0;
 const TILE: f32 = 92.0;
 const COLUMN: f32 = 604.0 / 6.0;
-pub const ICON_SIZE: f32 = 40.0;
-pub const FOLDER_RADIUS: f32 = 11.5;
+pub const ICON_SIZE: f32 = 34.0;
+pub const FOLDER_RADIUS: f32 = 10.0;
 const HEADER: f32 = 30.0;
 const FOLDER_COLS: usize = 4;
 pub const ROWS: usize = 10;
@@ -50,6 +50,8 @@ fn shape(st: &State) -> (usize, usize, f32) {
 pub fn cols(st: &State, folder: bool) -> usize {
     if folder {
         FOLDER_COLS
+    } else if win11(st) {
+        8
     } else {
         shape(st).0
     }

@@ -326,9 +326,10 @@ pub fn apps(link: &Link, folders: bool) {
         // Quick to read, so the bar does not wait for the list of apps to have its pins.
         link.send(Msg::Pins(os::apps::taskbar_pins()));
         let mut v = os::apps::installed();
-        if folders {
-            os::apps::sort_into_folders(&mut v);
-        }
+        // Always populate Start menu `.lnk` subfolders & shortcut paths (exact match with `previous`)
+        // so Category cards and "Open file location" work regardless of `search.folders`.
+        let _ = folders;
+        os::apps::sort_into_folders(&mut v);
         let games = os::apps::steam();
         fn key(a: &os::apps::App) -> (&str, &str) {
             (&a.id, &a.name)

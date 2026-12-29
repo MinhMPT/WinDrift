@@ -135,7 +135,9 @@ Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà s
 5. **Start Menu & Search**:
    - `crates/platform/src/apps.rs` (`App.shortcut`) & `crates/shell/src/search.rs` (`start_place`): chuột phải *Open file location* mở trực tiếp file `.lnk`.
    - `crates/shell/src/overlay.rs`: gọi `s.page.turn(...)` ở cả nhánh `Some` và `None` để nút Start xoay 90° ngay cả khi surface vừa tạo.
-   - `StartStyle::Win11`: lưới Category Cards 4 cột + DirectComposition `Modal` (`ModalSpec`, `Place::ModalChrome`/`ModalBody`/`ModalScrim`, `category_open`/`category_close`, UIA 3-bit).
+   - `StartStyle::Win11`: lưới Category Cards 4 cột + DirectComposition `Modal` (`ModalSpec`, `Place::ModalChrome`/`ModalBody`/`ModalScrim`, `category_open`/`category_close`, UIA 3-bit); `ICON_SIZE = 34.0` (bằng Grid/Category) và `WIN11_COLS = 8` cho Pinned.
+   - Gộp nhóm Start Menu (`crates/platform/src/apps.rs`): khớp 100% `previous` — bỏ qua danh sách `SKIP` mặc định của Windows, chỉ gán `app.folder` khi thư mục con có `>= 2` file `.lnk` (matching `target` bỏ qua host dùng chung rồi mới tới `name`), và lưu `app.shortcut`.
+   - Status island (`crates/shell/src/views/bar.rs`): thu gọn khoảng cách giữa Network / Battery / Sound / Clock / Date / Keyboard language (`side = 5.0` / `4.5`, outer gap `4.0`, symbol gap `6.0`); tùy chọn ẩn ngôn ngữ bàn phím đã có ở **Settings → Islands → Keyboard language → Never**.
    - Search menu: rộng bằng đúng Start menu (`rest(st, ctx).0`), cao hơn Start menu `48px` (clamped `ctx.h - 24.0` và neo vị trí khi `StartAt::Middle`), phân nhóm `SearchGroup`, Settings-first (exact match), `WinDrift Settings`, Jump Lists, `score_file` recency.
    - `crates/platform/src/util.rs`: `normalize_shell_target()` (`.cpl` → `control.exe`, `.msc` → `mmc.exe`).
 6. **Home Panel & Thông báo**:
