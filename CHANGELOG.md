@@ -7,13 +7,18 @@ those who use WinDrift: what they will notice, in plain words.
 
 ### New
 
-- Automatic browser download progress in the pill and a new **Downloads** floating panel: detects active and completed downloads from Chromium browsers, Firefox, Opera, Cốc Cốc, and others without browser extensions, reads total size/`%` when available (with speed fallback), pops out on completion with direct open/reveal actions, and adds toggle + optional extra folder under **Settings → Notifications**.
-- Windows 11-style Start Search: filter tabs (**All / Apps / Documents / Settings / Web**, cycle with `Tab`), scrollable grouped results (**Best match**, **Apps**, **Documents**, **Folders**, **Settings**, **Commands**, **Open windows**, **Web**), richer right-hand details pane (type, path, size, modified date, quick actions), 50+ Windows Settings / Control Panel / system tools with English and accentless Vietnamese keywords, frecency ranking for apps, and cached quick search for `Desktop`/`Downloads`/`Documents`.
+- Automatic browser download progress in the pill and a new **Downloads** floating panel + **Home → Downloads** tab (`Notifications | Stash | Downloads | To do`, configurable in **Settings → Home panel**): detects active and completed downloads from Chromium browsers, Firefox, Opera, Cốc Cốc, and others without browser extensions, reads total size/`%` when available (with speed fallback), prioritizes download status over playing media on the pill, and pops out on completion with direct open/reveal actions.
+- Windows 11-style Start Search: filter tabs (**All / Settings / Apps / Documents / Web**, cycle with `Tab`), **Settings** always prioritized ahead of **Apps** when matching, taller `620px` search window, scrollable grouped results (**Best match**, **Settings**, **Apps**, **Documents**, **Folders**, **Commands**, **Open windows**, **Web**), richer right-hand details pane with **Quick access** shortcuts (related Settings/Control Panel sub-pages and Windows Jump List items for apps), 50+ Windows Settings / Control Panel / system tools with English and accentless Vietnamese keywords, frecency ranking for apps, and cached quick search for `Desktop`/`Downloads`/`Documents`.
+- Temporary dismiss button (`×`) on the Home media card: pauses playback and hides the track from both the pill and Home menu until you return to the playing app/browser tab, resume playback, or switch tracks/sources.
 - Improved Calendar picker in **Home → Calendar**: separate **Week / Month** toggle button, clickable title switching between **Days → 12 Months → 12 Years**, and **Today** reset.
 
 ### Better
 
 - Removed SignPath code signing workflow and policy references, and updated the release workflow to create or update tag releases cleanly.
+
+### Fixed
+
+- Fixed a UTC vs. local timezone mismatch in download tracking that could cause browser DB progress metadata and completed files to be missed in non-UTC timezones (e.g. UTC+7).
 
 ## 0.6.1
 

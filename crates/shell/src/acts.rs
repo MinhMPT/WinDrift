@@ -179,8 +179,21 @@ impl App {
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
                         self.dirty |= topic::MEDIA;
                     }
+                } else if c == media::Cmd::Pause {
+                    if let Some(t) = &mut self.st.track {
+                        (t.position, t.at, t.playing) = (t.now(), Instant::now(), false);
+                        self.dirty |= topic::MEDIA;
+                    }
                 }
                 let _ = self.to.media.send(c);
+            }
+            Act::MediaDismiss => {
+                if let Some(t) = &mut self.st.track {
+                    self.st.media_dismissed = Some(DismissedMedia { app: t.app.clone(), title: t.title.clone(), artist: t.artist.clone(), at: Instant::now() });
+                    (t.position, t.at, t.playing) = (t.now(), Instant::now(), false);
+                    let _ = self.to.media.send(media::Cmd::Pause);
+                    self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
+                }
             }
             Act::Timer(s) => self.timer(s, false),
             Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
@@ -359,6 +372,7 @@ impl App {
             Act::SearchTab(t) => {
                 self.st.search_tab = t;
                 self.st.selected = 0;
+                self.sync_search_jump();
                 self.dirty |= topic::SEARCH | topic::VIEW;
             }
             Act::EventDelete(i) => {

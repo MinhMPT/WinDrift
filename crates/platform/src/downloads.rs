@@ -375,7 +375,7 @@ pub fn start(post: Post<Vec<DownloadItem>>, mut enabled: bool, mut custom_dir: S
 
         // Initial check in case a download is already running at startup.
         if enabled && !dirs.is_empty() {
-            let now_secs = crate::util::local_now();
+            let now_secs = crate::util::now();
             let now_ms = origin.elapsed().as_millis() as u64;
             let snaps = snapshot_dirs(&dirs, now_secs);
             if snaps.iter().any(|s| is_partial_name(&s.name)) {
@@ -467,7 +467,7 @@ pub fn start(post: Post<Vec<DownloadItem>>, mut enabled: bool, mut custom_dir: S
                 continue;
             }
 
-            let now_secs = crate::util::local_now();
+            let now_secs = crate::util::now();
             let now_ms = origin.elapsed().as_millis() as u64;
             let snaps = snapshot_dirs(&dirs, now_secs);
             let need_probe = snaps.iter().any(|s| is_partial_name(&s.name) || is_tmp_name(&s.name));

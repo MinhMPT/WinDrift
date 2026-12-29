@@ -61,6 +61,7 @@ pub enum Cmd {
     /// Title or cover changed.
     Song,
     Toggle,
+    Pause,
     Next,
     Prev,
     Seek(f64),
@@ -288,6 +289,18 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 let s = &w.session;
                 let _ = match cmd {
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
+                    Cmd::Pause => {
+                        let info = s.GetPlaybackInfo().ok();
+                        let playing = info.as_ref().and_then(|i| i.PlaybackStatus().ok()).is_some_and(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                        let can_pause = info.as_ref().and_then(|i| i.Controls().ok()).and_then(|c| c.IsPauseEnabled().ok()).unwrap_or(false);
+                        if can_pause {
+                            s.TryPauseAsync().map(|_| ())
+                        } else if playing {
+                            s.TryTogglePlayPauseAsync().map(|_| ())
+                        } else {
+                            Ok(())
+                        }
+                    }
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
                     Cmd::Prev => s.TrySkipPreviousAsync().map(|_| ()),
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),

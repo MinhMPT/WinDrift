@@ -552,7 +552,7 @@ impl App {
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
-        let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
+        let playing = self.st.visible_track().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64 + 2;
@@ -568,7 +568,7 @@ impl App {
             self.at(Tick::Pill, t);
         }
         let dance = self.visible && !self.game && playing && !self.motion.reduced && self.screens.iter().any(|s| s.has_wave());
-        let player = self.st.track.as_ref().filter(|_| dance).map(|t| t.app.clone());
+        let player = self.st.visible_track().filter(|_| dance).map(|t| t.app.clone());
         if player != self.listening {
             self.listening = player.clone();
             if let Some(app) = player {
@@ -990,6 +990,40 @@ impl App {
             self.record_app_use(&next_app, 0.4);
         }
         self.used.0 = next_app;
+        self.check_media_restore();
+    }
+
+    /// Restore a temporarily dismissed media track when the user switches back to its playing tab/app.
+    pub fn check_media_restore(&mut self) {
+        let Some(d) = self.st.media_dismissed.clone() else { return };
+        if d.at.elapsed() < Duration::from_millis(1200) {
+            return;
+        }
+        let Some(w) = self.st.wins.iter().find(|w| w.hwnd == self.st.active) else { return };
+        let owner = self.st.owner.get(&w.hwnd).map_or("", |s| s.as_str());
+        if media_matches_foreground_tab(&d.app, &d.title, w, owner) {
+            self.st.media_dismissed = None;
+            self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
+        }
+    }
+
+    /// Cache Jump List quick-access entries for the currently selected app in Start Search.
+    pub fn sync_search_jump(&mut self) {
+        let vis = crate::search::visible_indices(&self.st.results, self.st.search_tab);
+        let selected_app = vis.get(self.st.selected).and_then(|&i| self.st.results.get(i)).and_then(|h| match &h.act {
+            Act::Launch(id) => Some(id.clone()),
+            _ => None,
+        });
+        let Some(id) = selected_app else {
+            self.st.search_jump = None;
+            return;
+        };
+        if self.st.search_jump.as_ref().is_some_and(|(k, _)| k == &id) {
+            return;
+        }
+        let target = self.st.app(&id).map(|a| a.target.as_str()).unwrap_or("");
+        let entries = os::jumplist::for_app(&id, target, 3, 3);
+        self.st.search_jump = Some((id, entries));
     }
 
     /// Record a launch/activation of an app for Start Menu frecency ranking.
@@ -1025,11 +1059,23 @@ impl App {
                     }
                     None => st.cover = None,
                 }
+                match &t {
+                    None => st.media_dismissed = None,
+                    Some(tr) => {
+                        let restore = st
+                            .media_dismissed
+                            .as_ref()
+                            .is_some_and(|d| d.app != tr.app || d.title != tr.title || d.artist != tr.artist || (tr.playing && d.at.elapsed() >= Duration::from_millis(600)));
+                        if restore {
+                            st.media_dismissed = None;
+                        }
+                    }
+                }
                 st.track = t;
-                self.dirty |= topic::MEDIA;
+                self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
             }
             Msg::Levels(v) => {
-                let playing = st.track.as_ref().is_some_and(|t| t.playing);
+                let playing = st.visible_track().is_some_and(|t| t.playing);
                 let Some(v) = active_levels(self.listening.is_some(), playing, v) else { return };
                 st.levels = v;
                 let flat = v == [0.0; os::audio::BANDS];
@@ -1196,13 +1242,14 @@ impl App {
                     crate::search::sort(&mut st.results);
                     let vis_len = crate::search::visible_indices(&st.results, st.search_tab).len();
                     st.selected = st.selected.min(vis_len.saturating_sub(1));
+                    self.sync_search_jump();
                     self.dirty |= topic::SEARCH;
                 }
             }
             Msg::Downloads(items) => {
                 let prev_active: std::collections::HashSet<String> = st.downloads.iter().filter(|d| d.is_active()).map(|d| d.id.clone()).collect();
                 let prev_done: std::collections::HashSet<String> = st.downloads.iter().filter(|d| d.is_completed()).map(|d| d.id.clone()).collect();
-                let now_secs = util::local_now();
+                let now_secs = util::now();
                 let newly_completed =
                     items.iter().any(|d| d.is_completed() && (prev_active.contains(&d.id) || (!prev_done.contains(&d.id) && d.completed_at.is_some_and(|c| now_secs.saturating_sub(c) <= 10))));
                 if newly_completed && st.cfg.alerts.downloads {
@@ -1519,6 +1566,7 @@ impl App {
         self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
         let vis_len = crate::search::visible_indices(&self.st.results, self.st.search_tab).len();
         self.st.selected = self.st.selected.min(vis_len.saturating_sub(1));
+        self.sync_search_jump();
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.
@@ -1858,6 +1906,7 @@ impl App {
                 self.st.start_origin = None;
                 self.st.drafts.insert(Field::Search, TextBox::default());
                 self.st.search_tab = smooth_core::search::SearchTab::All;
+                self.st.search_jump = None;
                 (self.st.results, self.st.selected) = (vec![], 0);
                 self.set_field(Some(Field::Search));
                 self.refresh_apps();
@@ -2567,9 +2616,55 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
     (listening && playing).then_some(incoming)
 }
 
+fn is_browser_exe(exe: &str) -> bool {
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase();
+    matches!(name.as_str(), "chrome.exe" | "msedge.exe" | "brave.exe" | "firefox.exe" | "opera.exe" | "browser.exe" | "vivaldi.exe" | "arc.exe" | "zen.exe")
+}
+
+/// Whether `win` is the playing app / browser tab for a temporarily dismissed media track.
+fn media_matches_foreground_tab(source: &str, track_title: &str, win: &wins::Win, owner_id: &str) -> bool {
+    let matched = smooth_core::tasks::media_owner(source, std::iter::once((owner_id, win.aumid.as_str(), win.exe.as_str()))).is_some()
+        || (!source.is_empty() && !win.exe.is_empty() && {
+            let src_l = source.to_ascii_lowercase();
+            let exe_stem = win.exe.rsplit(['\\', '/']).next().unwrap_or(&win.exe).to_ascii_lowercase();
+            let exe_stem = exe_stem.strip_suffix(".exe").unwrap_or(&exe_stem);
+            !exe_stem.is_empty() && src_l.contains(exe_stem)
+        });
+    if !matched {
+        return false;
+    }
+    if is_browser_exe(&win.exe) && !track_title.trim().is_empty() {
+        let wt: String = win.title.chars().map(smooth_core::search::fold).collect();
+        let tt: String = track_title.trim().chars().map(smooth_core::search::fold).collect();
+        return wt.contains(&tt);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn media_restore_matches_browser_tab_and_dedicated_app() {
+        let chrome_win = wins::Win {
+            hwnd: 1,
+            title: "Northern Lights - YouTube - Google Chrome".into(),
+            aumid: "Chrome".into(),
+            exe: r"C:\Program Files\Google\Chrome\Application\chrome.exe".into(),
+            pid: 1,
+            minimized: false,
+            monitor: 1,
+        };
+        let other_tab = wins::Win { title: "GitHub - Google Chrome".into(), ..chrome_win.clone() };
+        assert!(media_matches_foreground_tab("Chrome", "Northern Lights", &chrome_win, "Chrome"));
+        assert!(!media_matches_foreground_tab("Chrome", "Northern Lights", &other_tab, "Chrome"));
+
+        let spotify_win =
+            wins::Win { hwnd: 2, title: "Spotify Premium".into(), aumid: "SpotifyAB.SpotifyMusic!Spotify".into(), exe: r"C:\Users\me\Spotify.exe".into(), pid: 2, minimized: false, monitor: 1 };
+        assert!(media_matches_foreground_tab("Spotify.exe", "Any Track", &spotify_win, "Spotify"));
+        assert!(!media_matches_foreground_tab("Chrome", "Northern Lights", &spotify_win, "Spotify"));
+    }
 
     #[test]
     fn notification_sound_respects_quiet_game_silent_and_cooldown() {

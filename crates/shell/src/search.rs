@@ -64,7 +64,69 @@ const PAGES: &[(&str, &str, &str, char)] = &[
 ];
 
 fn hit(title: &str, sub: &str, icon: IconRef, kind: &'static str, group: SearchGroup, act: Act, score: i32) -> Hit {
-    Hit { title: title.into(), sub: sub.into(), icon, act, kind, group, path: String::new(), size: None, modified: None, more: vec![], score }
+    Hit { title: title.into(), sub: sub.into(), icon, act, kind, group, path: String::new(), size: None, modified: None, more: vec![], quick: vec![], score }
+}
+
+/// Curated quick-access sub-pages for Windows Settings, Control Panel, and WinDrift Settings.
+fn settings_quick_links(name: &str) -> Vec<(char, String, Act)> {
+    let url = |gl: char, label: &'static str, u: &'static str| (gl, tr(label).to_string(), Act::Url(u.to_string()));
+    let page = |gl: char, label: &'static str, p: Page| (gl, tr(label).to_string(), Act::Open(What::Settings(p)));
+    match name {
+        "Control Panel" => vec![
+            url(g::NETWORK, "Network connections", "ncpa.cpl"),
+            url(g::FILE, "Printers and scanners", "ms-settings:printers"),
+            url(g::APPS, "Programs and Features", "appwiz.cpl"),
+            url(g::POWER, "Power plans", "powercfg.cpl"),
+            url(g::SPEAKER, "Sound", "ms-settings:sound"),
+            url(g::CPU, "Device Manager", "devmgmt.msc"),
+        ],
+        "Network and internet" => vec![
+            url(g::WIFI[4], "Wi-Fi", "ms-settings:network-wifi"),
+            url(g::ETHERNET, "Ethernet", "ms-settings:network-ethernet"),
+            url(g::SHIELD, "VPN", "ms-settings:network-vpn"),
+            url(g::GLOBE, "Proxy", "ms-settings:network-proxy"),
+            url(g::NETWORK, "Network connections", "ncpa.cpl"),
+        ],
+        "Sound" => vec![
+            url(g::MIC, "Microphone privacy", "ms-settings:privacy-microphone"),
+            url(g::BLUETOOTH, "Bluetooth and devices", "ms-settings:bluetooth"),
+            url(g::BELL, "Notifications settings", "ms-settings:notifications"),
+        ],
+        "Display" => vec![
+            url(g::NIGHT, "Night light", "ms-settings:nightlight"),
+            url(g::PICTURE, "Wallpaper", "ms-settings:personalization-background"),
+            url(g::BRUSH, "Colours", "ms-settings:personalization-colors"),
+            url(g::WINDOW, "Multitasking", "ms-settings:multitasking"),
+        ],
+        "Bluetooth and devices" => vec![
+            url(g::SETTINGS, "Mouse", "ms-settings:mousetouchpad"),
+            url(g::KEYBOARD, "Keyboard", "ms-settings:easeofaccess-keyboard"),
+            url(g::FILE, "Printers and scanners", "ms-settings:printers"),
+            url(g::SPEAKER, "Sound", "ms-settings:sound"),
+        ],
+        "Power and sleep" => vec![url(g::POWER, "Power plans", "powercfg.cpl"), url(g::SCREEN, "Display", "ms-settings:display"), url(g::DISK, "Storage", "ms-settings:storagesense")],
+        "Privacy and security" => vec![
+            url(g::SHIELD, "Windows Security", "windowsdefender:"),
+            url(g::SHIELD, "Windows Firewall", "wf.msc"),
+            url(g::MIC, "Microphone privacy", "ms-settings:privacy-microphone"),
+            url(g::CAMERA, "Camera privacy", "ms-settings:privacy-webcam"),
+        ],
+        "Installed apps" => vec![
+            url(g::APPS, "Default apps", "ms-settings:defaultapps"),
+            url(g::APPS, "Startup apps", "ms-settings:startupapps"),
+            url(g::APPS, "Optional features", "ms-settings:optionalfeatures"),
+            url(g::APPS, "Programs and Features", "appwiz.cpl"),
+        ],
+        "Storage" => vec![url(g::DISK, "Disk Management", "diskmgmt.msc"), url(g::APPS, "Installed apps", "ms-settings:appsfeatures"), url(g::RESTART, "Recovery", "ms-settings:recovery")],
+        "Settings" => vec![
+            page(g::BRUSH, "Appearance", Page::Look),
+            page(g::APPS, "Bar", Page::Bar),
+            page(g::BELL, "Notifications", Page::Alerts),
+            page(g::KEYBOARD, "Shortcuts", Page::Keys),
+            page(g::SEARCH, "Start and search", Page::Search),
+        ],
+        _ => vec![],
+    }
 }
 
 pub fn app_hit(st: &State, id: &str, score: i32) -> Hit {
@@ -201,18 +263,25 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {
-            v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), SearchGroup::Commands, act, s - 30));
+            if name == "Settings" {
+                let mut h = hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Settings"), SearchGroup::Settings, act, s + 130);
+                h.quick = settings_quick_links("Settings");
+                v.push(h);
+            } else {
+                v.push(hit(tr(name), smooth_core::APP, IconRef::Glyph(glyph), tr("Command"), SearchGroup::Commands, act, s - 30));
+            }
         }
     }
     for (name, keywords, target, glyph) in PAGES {
-        let title_score = search::score(q, tr(name)).max(search::score(q, name));
-        let kw_score = search::score(q, keywords).map(|s| s - 80);
+        let title_score = search::score(q, tr(name)).max(search::score(q, name)).map(|s| s + 120);
+        let kw_score = search::score(q, keywords).map(|s| s - 30);
         if let Some(s) = title_score.max(kw_score) {
             let act = if *target == "env:" { Act::LaunchCommand("rundll32.exe".into(), "sysdm.cpl,EditEnvironmentVariables".into(), false) } else { Act::Url(target.to_string()) };
-            let mut h = hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), SearchGroup::Settings, act, s - 45);
+            let mut h = hit(tr(name), tr("Windows settings"), IconRef::Glyph(*glyph), tr("Settings"), SearchGroup::Settings, act, s);
             if !target.starts_with("ms-settings:") && *target != "env:" && *target != "windowsdefender:" {
                 h.sub = tr("System tool").into();
             }
+            h.quick = settings_quick_links(name);
             v.push(h);
         }
     }
@@ -268,7 +337,7 @@ pub fn sections(results: &[Hit], tab: SearchTab) -> Vec<SearchSection> {
                 skip = Some(0);
             }
             let mut total = out.iter().map(|s| s.items.len()).sum::<usize>();
-            for grp in [SearchGroup::Apps, SearchGroup::Documents, SearchGroup::Folders, SearchGroup::Settings, SearchGroup::Commands, SearchGroup::Windows, SearchGroup::Web] {
+            for grp in [SearchGroup::Settings, SearchGroup::Apps, SearchGroup::Documents, SearchGroup::Folders, SearchGroup::Commands, SearchGroup::Windows, SearchGroup::Web] {
                 if total >= 30 {
                     break;
                 }
@@ -366,6 +435,33 @@ mod tests {
         assert_eq!(first("how tall is the eiffel tower"), "how tall is the eiffel tower");
         assert!(results(&st, "  ").is_empty());
     }
+    #[test]
+    fn settings_outrank_apps_and_provide_quick_links() {
+        let mut st = state();
+        st.apps.push(smooth_platform::apps::App { id: "sound_app".into(), name: "Sound".into(), ..Default::default() });
+        let res = results(&st, "sound");
+        assert_eq!(res[0].group, SearchGroup::Settings);
+        assert_eq!(res[0].title, "Sound");
+        assert!(!res[0].quick.is_empty());
+
+        let cp = results(&st, "control panel");
+        assert_eq!(cp[0].title, "Control Panel");
+        assert!(cp[0].quick.iter().any(|(_, l, _)| l == "Network connections"));
+        assert!(cp[0].quick.iter().any(|(_, l, _)| l == "Device Manager"));
+
+        let secs = sections(&res, SearchTab::All);
+        let settings_pos = secs.iter().position(|s| s.group == SearchGroup::Settings);
+        let apps_pos = secs.iter().position(|s| s.group == SearchGroup::Apps);
+        if let (Some(sp), Some(ap)) = (settings_pos, apps_pos) {
+            assert!(sp < ap);
+        }
+
+        // Pure app query with no matching setting still surfaces the app first.
+        let note = results(&st, "notepad");
+        assert_eq!(note[0].title, "Notepad");
+        assert_eq!(note[0].group, SearchGroup::Apps);
+    }
+
     #[test]
     fn grouping_tabs_and_settings_keywords() {
         let mut st = state();

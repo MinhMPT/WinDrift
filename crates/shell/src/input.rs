@@ -852,6 +852,7 @@ impl App {
                     self.st.search_tab = smooth_core::search::SearchTab::All;
                 }
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                self.sync_search_jump();
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -915,6 +916,7 @@ impl App {
             VK_TAB if searching && self.focus.is_none() => {
                 self.st.search_tab = self.st.search_tab.step(if shift { -1 } else { 1 });
                 self.st.selected = 0;
+                self.sync_search_jump();
                 self.dirty |= topic::SEARCH | topic::VIEW;
                 return;
             }
@@ -924,6 +926,7 @@ impl App {
                 let n = crate::search::visible_indices(&self.st.results, self.st.search_tab).len();
                 if n > 0 {
                     self.st.selected = (self.st.selected + if k == VK_UP { n - 1 } else { 1 }) % n;
+                    self.sync_search_jump();
                     self.reveal = true;
                     self.dirty |= topic::SEARCH;
                 }

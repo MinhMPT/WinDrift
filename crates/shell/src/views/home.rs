@@ -70,7 +70,7 @@ fn body_height(st: &State, on: Tab) -> f32 {
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.notifications, Tab::Notes), (h.stash, Tab::Stash), (h.todo, Tab::Todo)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.notifications, Tab::Notes), (h.stash, Tab::Stash), (h.downloads, Tab::Downloads), (h.todo, Tab::Todo)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
@@ -104,7 +104,7 @@ fn calendar_grid_height(st: &State) -> f32 {
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let h = &st.cfg.home;
     let mut y = PAD + 50.0 + 12.0;
-    if h.media && st.track.is_some() {
+    if h.media && st.visible_track().is_some() {
         y += 116.0 + 10.0;
     }
     if h.timer {
@@ -141,7 +141,7 @@ pub fn draw(ui: &mut Ui) {
     ui.text(&greeting(st), rect(head.x, head.y + 2.0, head.w, 26.0), 19.0, 600, c.text);
     ui.text(&capital(&long_date(st.today())), rect(head.x, head.y + 28.0, head.w, 18.0), 12.5, 400, c.dim);
 
-    if h.media && st.track.is_some() {
+    if h.media && st.visible_track().is_some() {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
     }
@@ -155,6 +155,7 @@ pub fn draw(ui: &mut Ui) {
             .map(|t| {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
+                    Tab::Downloads => (tr("Downloads"), st.downloads.iter().filter(|d| d.is_active()).count()),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                 };
@@ -173,6 +174,7 @@ pub fn draw(ui: &mut Ui) {
         if rows == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
+                Tab::Downloads => ui.empty(list, g::DOWNLOAD, tr("No downloads"), tr("Browser downloads appear here automatically")),
                 Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
                 Tab::Notes if st.notes_denied => {
                     ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
@@ -194,6 +196,17 @@ pub fn draw(ui: &mut Ui) {
                     let top = list.cut_top(28.0);
                     list.cut_top(6.0);
                     ui.button(top.center(170.0, 28.0), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+                }
+                Tab::Downloads => {
+                    let top = list.cut_top(28.0);
+                    list.cut_top(6.0);
+                    let row = top.center(top.w.min(340.0), 28.0).columns(2, 8.0);
+                    if let Some(dir) = smooth_platform::downloads::default_dir() {
+                        ui.button(row[0], None, tr("Open Downloads folder"), Kind::Quiet, Act::Url(dir.to_string_lossy().into_owned()));
+                    }
+                    if st.downloads.iter().any(|d| d.is_completed()) {
+                        ui.button(row[1], None, tr("Clear completed"), Kind::Quiet, Act::DownloadsClear);
+                    }
                 }
                 Tab::Todo => {}
             }
@@ -220,7 +233,7 @@ fn player_target(st: &State, source: &str) -> Option<Act> {
 
 fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(t) = &st.track else { return };
+    let Some(t) = st.visible_track() else { return };
     let tint = music_color(st);
     let open = player_target(st, &t.app);
     ui.p.fill_gradient(r, 18.0, &[(0.0, tint.alpha(0.26)), (1.0, tint.alpha(0.07))], true);
@@ -239,7 +252,10 @@ fn media(ui: &mut Ui, r: Rect) {
     }
     a.cut_left(14.0);
     let mut top = a.cut_top(40.0);
+    let close_b = top.cut_right(30.0);
+    ui.icon_button(rect(close_b.x, close_b.y, 28.0, 28.0), g::CLOSE, tr("Hide player"), Act::MediaDismiss);
     if t.sources > 1 {
+        top.cut_right(2.0);
         let b = top.cut_right(30.0);
         ui.icon_button(rect(b.x, b.y, 28.0, 28.0), g::CAST, tr("Another player"), Act::Media(smooth_platform::media::Cmd::Other));
     }
@@ -334,6 +350,7 @@ fn timer(ui: &mut Ui, r: Rect) {
 fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Stash => st.stash.items.len(),
+        Tab::Downloads => st.downloads.len(),
         Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
     }
@@ -341,6 +358,7 @@ fn rows(st: &State, t: Tab) -> usize {
 fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
+        Tab::Downloads => 62.0,
         Tab::Todo => 36.0,
         Tab::Notes => 62.0,
     }
@@ -385,6 +403,12 @@ pub fn body(ui: &mut Ui) {
                     ui.text(&title, rect(r.x, r.y + 5.0, r.w, 20.0), 14.0, 600, c.text);
                     ui.text(&sub, rect(r.x, r.y + 24.0, r.w, 16.0), 11.5, 400, c.dim);
                 }
+            }
+        }
+        Tab::Downloads => {
+            for item in &st.downloads {
+                let r = a.cut_top(h).inset(0.0, 3.0);
+                super::downloads::draw_row(ui, item, r);
             }
         }
         Tab::Todo => {
@@ -711,7 +735,7 @@ mod tests {
     fn notifications_tab_is_first_and_default() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
-        assert_eq!(tabs(&st), vec![Tab::Notes, Tab::Stash, Tab::Todo]);
+        assert_eq!(tabs(&st), vec![Tab::Notes, Tab::Stash, Tab::Downloads, Tab::Todo]);
         assert_eq!(tab(&st), Some(Tab::Notes));
     }
 

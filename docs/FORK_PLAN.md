@@ -159,15 +159,19 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 17. **Tự động hiển thị tiến trình tải xuống từ mọi trình duyệt** *(v0.6.2)*
     - **Core (`crates/core/src/downloads.rs`):** tracker thuần Rust theo dõi file tạm trình duyệt (`.crdownload`, `.part`, `.opdownload`, `.download`, `.partial`, `.tmp` khi tăng kích thước/khớp DB), xử lý `Unconfirmed <digits>.crdownload`, cặp placeholder 0 byte của Firefox, tốc độ trung bình động (EMA), phát hiện hoàn tất/hủy, `dismiss`/`clear_completed`.
     - **Platform (`crates/platform/src/downloads.rs`):** theo dõi `FOLDERID_Downloads` + thư mục bổ sung bằng `FindFirstChangeNotificationW` (`INFINITE` khi rảnh để giữ 0% CPU, `500ms` khi đang tải), đọc read-only bản sao an toàn của Chromium `History` / Firefox `places.sqlite` (cờ share read/write/delete, giới hạn 64 MB) qua `winsqlite3` để lấy tổng dung lượng & `%`.
-    - **UI & cài đặt:** hiển thị `Pill::Download` trên mọi `PillMode`, bấm mở panel nổi `What::Downloads` (hoặc mở trực tiếp file khi 1 file vừa tải xong), kèm nút mở thư mục & công tắc `alerts.downloads` + ô `alerts.downloads_dir` trong **Settings → Notifications**.
+    - **UI & cài đặt:** hiển thị `Pill::Download` trên mọi `PillMode` (luôn ưu tiên cao hơn `Pill::Media`), bấm Pill mở panel nổi `What::Downloads` (hoặc mở trực tiếp file khi 1 file vừa tải xong), kèm tab **Tải xuống** trong Home menu (`Thông báo | Bộ nhớ tạm | Tải xuống | Việc cần làm`, bật/tắt bằng `home.downloads`) & công tắc `alerts.downloads` + ô `alerts.downloads_dir` trong **Settings → Notifications**. Đã sửa lỗi lệch múi giờ UTC vs `local_now()` trong bộ theo dõi tải xuống.
 
 18. **Cải thiện tìm kiếm Start kiểu Windows 11 Search** *(v0.6.2)*
-    - **Core & Platform:** thêm `SearchTab` (`All`/`Apps`/`Documents`/`Settings`/`Web`), `SearchGroup`, `score_file` (ưu tiên trùng tên gốc + ngày sửa + tiếng Việt không dấu), metadata `size`/`modified` cho `files::Hit`, và cache `files::quick_local` (`Desktop`/`Downloads`/`Documents`, TTL 30s) kết hợp Windows Search Indexer.
-    - **Shell & UI:** mở rộng `PAGES` lên 50+ mục Windows Settings / Control Panel / công cụ hệ thống kèm từ khóa tiếng Anh & tiếng Việt không dấu, cộng điểm `frecency` cho ứng dụng, thanh tab lọc (`Tab`/`Shift+Tab`), danh sách trái cuộn được chia nhóm (~30 mục), và pane chi tiết bên phải hiển thị đầy đủ metadata & tác vụ nhanh.
+    - **Core & Platform:** thêm `SearchTab` (`All`/`Settings`/`Apps`/`Documents`/`Web`), `SearchGroup`, `score_file` (ưu tiên trùng tên gốc + ngày sửa + tiếng Việt không dấu), metadata `size`/`modified` cho `files::Hit`, và cache `files::quick_local` (`Desktop`/`Downloads`/`Documents`, TTL 30s) kết hợp Windows Search Indexer.
+    - **Shell & UI:** mở rộng `PAGES` lên 50+ mục Windows Settings / Control Panel / công cụ hệ thống kèm từ khóa tiếng Anh & tiếng Việt không dấu, luôn ưu tiên **Cài đặt** lên trên **Ứng dụng** (kể cả ở *Khớp nhất* khi trùng từ khóa và đưa `Cài đặt` WinDrift vào nhóm `Settings`), tăng chiều cao cửa sổ tìm kiếm lên `620px`, cộng điểm `frecency` cho ứng dụng, thanh tab lọc (`Tab`/`Shift+Tab`), danh sách trái cuộn được chia nhóm (~30 mục), và pane chi tiết bên phải hiển thị đầy đủ metadata, tác vụ nhanh và mục **Mở nhanh** (lối tắt cài đặt con hoặc Jump List của ứng dụng).
 
 19. **Bộ chọn ngày/tháng/năm nâng cao trong Lịch (Home menu)** *(v0.6.2)*
     - Tách riêng nút chevron thu gọn/mở rộng chế độ **Tuần ↔ Tháng** (`Act::Month`).
     - Bấm tiêu đề **Tháng Năm** chuyển cấp `Days → Months (4×3) → Years (4×3)` kèm `<`/`>` nhảy từng tháng/tuần, năm hoặc 12 năm; chọn tháng tự mở lưới cả tháng để chọn đúng ngày ngay, nút **Hôm nay** quay về đúng ngày hiện tại.
+
+20. **Nút `×` tạm dừng và ẩn tạm thời nhạc/video đang phát** *(v0.6.2)*
+    - Thêm `Cmd::Pause` rõ ràng trong `crates/platform/src/media.rs` (không bao giờ tự phát lại nếu đang tạm dừng) và nút `×` trên góc phải thẻ nhạc trong Home menu (`Act::MediaDismiss`).
+    - Khi bấm `×`: gửi lệnh tạm dừng và ẩn thẻ nhạc khỏi cả Pill lẫn Home menu (dừng luôn hiệu ứng sóng nhạc); tự động hiện lại khi quay lại đúng cửa sổ/tab trình duyệt đang phát (khớp app + tiêu đề bài/video), bấm phát lại, chuyển bài hoặc có nguồn phát mới.
 
 ### Danh sách đầy đủ file thay đổi
 

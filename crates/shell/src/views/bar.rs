@@ -140,7 +140,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                     (tr("Downloads").into(), Act::Toggle(What::Downloads))
                 }
             }
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
+            Pill::Media => (st.visible_track().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
         Island::Memory => w("Memory"),
@@ -683,7 +683,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
         }
         Pill::Media => {
-            let Some(t) = &st.track else { return };
+            let Some(t) = st.visible_track() else { return };
             f.gap(8.0);
             f.add(30.0, |ui, r| {
                 let r = r.center(30.0, 30.0);

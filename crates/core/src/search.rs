@@ -12,7 +12,7 @@ pub enum SearchTab {
 }
 
 impl SearchTab {
-    pub const ALL: [SearchTab; 5] = [Self::All, Self::Apps, Self::Documents, Self::Settings, Self::Web];
+    pub const ALL: [SearchTab; 5] = [Self::All, Self::Settings, Self::Apps, Self::Documents, Self::Web];
     pub fn step(self, dir: isize) -> Self {
         let i = Self::ALL.iter().position(|&t| t == self).unwrap_or(0) as isize;
         let next = (i + dir).rem_euclid(Self::ALL.len() as isize) as usize;
@@ -214,7 +214,7 @@ mod tests {
         assert!(exact > longer);
         assert!(exact > old);
         assert!(score_file("bao cao", "Báo cáo quý 4.xlsx", false, Some(now), now).is_some());
-        assert_eq!(SearchTab::All.step(1), SearchTab::Apps);
+        assert_eq!(SearchTab::All.step(1), SearchTab::Settings);
         assert_eq!(SearchTab::All.step(-1), SearchTab::Web);
         assert_eq!(SearchTab::Web.step(1), SearchTab::All);
     }

@@ -743,3 +743,6 @@ Choose month = Chọn tháng
 Choose year = Chọn năm
 Back to calendar = Quay lại lịch
 One week = Một tuần
+Quick access = Mở nhanh
+Hide player = Ẩn trình phát
+Clear completed = Xóa đã xong

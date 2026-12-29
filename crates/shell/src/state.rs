@@ -120,6 +120,7 @@ pub enum Tab {
     #[default]
     Notes,
     Stash,
+    Downloads,
     Todo,
 }
 
@@ -207,6 +208,7 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
+    MediaDismiss,
     Timer(i64),
     Focus,
     TimerPause,
@@ -301,6 +303,8 @@ pub struct Hit {
     pub modified: Option<i64>,
     /// Further things to do: glyph, name, action.
     pub more: Vec<(char, &'static str, Act)>,
+    /// Curated quick-access sub-pages or app links shown below the main actions.
+    pub quick: Vec<(char, String, Act)>,
     pub score: i32,
 }
 
@@ -391,6 +395,15 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// A track temporarily hidden from both the pill and Home media card via the `X` button.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DismissedMedia {
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub at: Instant,
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -439,6 +452,7 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    pub media_dismissed: Option<DismissedMedia>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -504,6 +518,8 @@ pub struct State {
     pub field: Option<Field>,
     pub results: Vec<Hit>,
     pub search_tab: smooth_core::search::SearchTab,
+    /// Cached Windows Jump List entries for the currently selected app in Start Search.
+    pub search_jump: Option<(String, Vec<os::jumplist::Entry>)>,
     /// What the list of copied things shows, and which part of them.
     pub clips: Vec<u64>,
     pub sort: Sort,
@@ -547,6 +563,7 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            media_dismissed: None,
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -602,6 +619,7 @@ impl State {
             field: None,
             results: vec![],
             search_tab: smooth_core::search::SearchTab::All,
+            search_jump: None,
             clips: vec![],
             sort: Sort::All,
             selected: 0,
@@ -732,6 +750,16 @@ impl State {
             if self.download_pill_until.is_some_and(|t| t > now) { self.downloads.iter().filter(|d| d.is_completed() && !self.download_pill_dismissed.contains(&d.id)).collect() } else { vec![] };
         (active, done)
     }
+    /// Current track unless the user temporarily dismissed it with the `X` button.
+    pub fn visible_track(&self) -> Option<&os::media::Track> {
+        let t = self.track.as_ref()?;
+        if let Some(d) = &self.media_dismissed {
+            if d.app == t.app && d.title == t.title && d.artist == t.artist {
+                return None;
+            }
+        }
+        Some(t)
+    }
     pub fn pill(&self) -> Pill {
         use smooth_core::config::PillMode;
         let now = Instant::now();
@@ -757,13 +785,13 @@ impl State {
             Pill::Timer
         } else if self.cfg.bar.pill_mode != PillMode::Dynamic {
             Pill::Idle
-        } else if self.cfg.bar.pill_media && self.track.as_ref().is_some_and(|t| t.playing) {
+        } else if self.cfg.bar.pill_media && self.visible_track().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.cfg.bar.pill_media && self.track.is_some() {
+        } else if self.cfg.bar.pill_media && self.visible_track().is_some() {
             Pill::Media
         } else {
             Pill::Idle
@@ -918,6 +946,56 @@ mod tests {
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
+    }
+
+    #[test]
+    fn download_beats_playing_media_and_dismissed_media_hides_from_pill() {
+        use smooth_core::downloads::{DownloadItem, DownloadState};
+        let look = os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Config::default(), look);
+        st.cfg.bar.pill_media = true;
+        st.track = Some(os::media::Track {
+            title: "Song".into(),
+            artist: "Artist".into(),
+            app: "Chrome".into(),
+            playing: true,
+            duration: 120.0,
+            position: 10.0,
+            at: Instant::now(),
+            cover: None,
+            can_next: true,
+            can_prev: true,
+            can_seek: true,
+            sources: 1,
+        });
+        assert_eq!(st.pill(), Pill::Media);
+
+        // Active download always outranks playing media.
+        st.downloads.push(DownloadItem {
+            id: "a".into(),
+            name: "setup.exe".into(),
+            path: r"C:\DL\setup.exe".into(),
+            temp_path: Some(r"C:\DL\setup.exe.crdownload".into()),
+            received: 50,
+            total: Some(100),
+            speed: 10.0,
+            state: DownloadState::Active,
+            updated_at: 1,
+            completed_at: None,
+        });
+        assert_eq!(st.pill(), Pill::Download);
+
+        // Freshly completed download also outranks playing media.
+        st.downloads[0].state = DownloadState::Completed;
+        st.download_pill_until = Some(Instant::now() + Duration::from_secs(5));
+        assert_eq!(st.pill(), Pill::Download);
+
+        // Once download banner expires, playing media shows again unless dismissed.
+        st.download_pill_until = None;
+        assert_eq!(st.pill(), Pill::Media);
+        st.media_dismissed = Some(DismissedMedia { app: "Chrome".into(), title: "Song".into(), artist: "Artist".into(), at: Instant::now() });
+        assert!(st.visible_track().is_none());
+        assert_eq!(st.pill(), Pill::Idle);
     }
 
     #[test]

@@ -26,7 +26,7 @@ const CAT_MINI_ICON_MAX: f32 = 15.0;
 const OVERLAY_COLS: usize = 5;
 const OVERLAY_TILE: f32 = 96.0;
 const SEARCH_W: f32 = 840.0;
-const SEARCH_H: f32 = 540.0;
+const SEARCH_H: f32 = 620.0;
 const SEARCH_ROW: f32 = 48.0;
 const SEARCH_HEAD: f32 = 26.0;
 const LINE: f32 = 34.0;
@@ -629,13 +629,51 @@ fn results(ui: &mut Ui, mut a: Rect) {
             break;
         }
         side.cut_top(2.0);
-        let mut r = side.cut_top(32.0);
+        let mut r = side.cut_top(30.0);
         let bad = *gl == g::DELETE;
         ui.spot(r, l, 10.0, act.clone());
         r.cut_left(10.0);
         ui.p.icon(*gl, r.cut_left(18.0), 14.0, if bad { c.bad } else { c.dim });
         r.cut_left(10.0);
-        ui.text(l, r, 13.0, 400, if bad { c.bad } else { c.text });
+        ui.text(l, r, 12.5, 400, if bad { c.bad } else { c.text });
+    }
+    let quick: Vec<(char, String, Act)> = if !h.quick.is_empty() {
+        h.quick.clone()
+    } else if let Act::Launch(id) = &h.act {
+        st.search_jump
+            .as_ref()
+            .filter(|(k, _)| k == id)
+            .map(|(_, entries)| {
+                entries
+                    .iter()
+                    .take(5)
+                    .map(|e| {
+                        let gl = if e.is_task { g::BOLT } else { g::FILE };
+                        let act = if !e.args.is_empty() { Act::LaunchCommand(e.target.clone(), e.args.clone(), false) } else { Act::Url(e.target.clone()) };
+                        (gl, e.title.clone(), act)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+    if !quick.is_empty() && side.h >= 54.0 {
+        side.cut_top(8.0);
+        ui.p.fill(side.cut_top(1.0), 0.0, c.line);
+        side.cut_top(6.0);
+        ui.text(tr("Quick access"), side.cut_top(20.0).inset(6.0, 0.0), 11.5, 600, c.faint);
+        for (gl, label, act) in quick.into_iter().take(5) {
+            if side.h < 28.0 {
+                break;
+            }
+            let mut r = side.cut_top(28.0);
+            ui.spot(r, &label, 9.0, act);
+            r.cut_left(10.0);
+            ui.p.icon(gl, r.cut_left(16.0), 12.5, c.dim);
+            r.cut_left(8.0);
+            ui.text(&label, r, 12.0, 400, c.text);
+        }
     }
 }
 
