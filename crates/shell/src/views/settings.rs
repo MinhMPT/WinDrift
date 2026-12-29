@@ -480,7 +480,26 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.downloads",
         ],
         Page::Keys => &["general.win_key", "general.alt_tab", "general.media_keys", "general.clips_key", "general.search_key", "switcher.same_app"],
-        Page::Ai => &["ai.t3", "ai.claude", "ai.codex", "ai.ask_claude", "ai.ask_codex", "ai.orca", "ai.number", "ai.both", "ai.count", "ai.detail", "ai.grouped", "ai.warn"],
+        Page::Ai => &[
+            "ai.t3",
+            "ai.claude",
+            "ai.codex",
+            "ai.antigravity_app",
+            "ai.antigravity_cli",
+            "ai.antigravity_ide",
+            "ai.antigravity_vscode",
+            "ai.antigravity_display",
+            "ai.antigravity_path",
+            "ai.ask_claude",
+            "ai.ask_codex",
+            "ai.orca",
+            "ai.number",
+            "ai.both",
+            "ai.count",
+            "ai.detail",
+            "ai.grouped",
+            "ai.warn",
+        ],
         Page::Feeds => &["weather.units", "weather.air"],
         Page::Privacy => &["feeds.clipboard", "feeds.skip_secrets", "feeds.forget_days", "feeds.remember"],
         Page::About => &["general.updates"],
@@ -1247,6 +1266,25 @@ fn ai(l: &mut List) {
         c.ai.ask_codex = !(c.ai.codex && c.ai.ask_codex);
         c.ai.codex |= c.ai.ask_codex;
     });
+    l.section("Antigravity");
+    let ag = &st.found.antigravity;
+    let status = |found: bool, needs_cli: bool| -> &'static str {
+        match (found, needs_cli) {
+            (true, true) => tr("Found (needs agy CLI or JSON path)"),
+            (true, false) => tr("Found on this PC"),
+            (false, _) => tr("Not on this PC"),
+        }
+    };
+    l.toggle("Antigravity CLI", if ag.cli { tr("Found: agy usage") } else { tr("Not on this PC") }, cfg.ai.antigravity_cli, |c| c.ai.antigravity_cli ^= true);
+    l.toggle("Antigravity App", status(ag.app, !ag.cli), cfg.ai.antigravity_app, |c| c.ai.antigravity_app ^= true);
+    l.toggle("Antigravity Desktop IDE", status(ag.ide, !ag.cli), cfg.ai.antigravity_ide, |c| c.ai.antigravity_ide ^= true);
+    l.toggle("Antigravity (VS Code)", status(ag.vscode, !ag.cli), cfg.ai.antigravity_vscode, |c| c.ai.antigravity_vscode ^= true);
+    l.pick(
+        tr("Antigravity layout"),
+        "",
+        picks!(cfg.ai.antigravity_display, ai.antigravity_display; tr("Two cards") => AntigravityDisplay::Separate, tr("One card") => AntigravityDisplay::Combined),
+    );
+    l.field(tr("Antigravity CLI or JSON"), tr("Optional custom path to agy.exe or exported quota JSON"), Field::AntigravityPath, "C:\\…\\agy.exe");
     for (i, s) in cfg.ai.sources.iter().enumerate() {
         let name = if s.starts_with("https://") { short_url(s) } else { smooth_platform::util::file_stem(s) };
         let sub = match st.found.own.get(i) {

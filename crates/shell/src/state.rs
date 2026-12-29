@@ -181,6 +181,8 @@ pub enum Field {
     Words,
     /// The address of a search engine of one's own.
     Engine,
+    /// Optional custom path to `agy.exe` or exported quota JSON.
+    AntigravityPath,
     Filter,
     /// The search in what was copied.
     Clips,

@@ -132,6 +132,10 @@ choice!(
     /// The date on the bar: `Thu 14`, the short one of Windows, or that one with the day of the week in front.
     DateShows { Day, Windows, Full, Off }
 );
+choice!(
+    /// How Antigravity quota groups are presented in AI limits.
+    AntigravityDisplay { Separate, Combined }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(
     /// The thin line around the glass.
@@ -1059,6 +1063,14 @@ pub struct Ai {
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
+    /// Antigravity surface toggles (per machine install type).
+    pub antigravity_app: bool,
+    pub antigravity_cli: bool,
+    pub antigravity_ide: bool,
+    pub antigravity_vscode: bool,
+    pub antigravity_display: AntigravityDisplay,
+    /// Optional custom path to `agy.exe` or an exported quota JSON file.
+    pub antigravity_path: String,
     /// Ask Claude Code itself, which starts it for a moment. The same for Codex.
     pub ask_claude: bool,
     pub ask_codex: bool,
@@ -1315,6 +1327,12 @@ impl Default for Ai {
             t3: true,
             claude: true,
             codex: true,
+            antigravity_app: true,
+            antigravity_cli: true,
+            antigravity_ide: true,
+            antigravity_vscode: true,
+            antigravity_display: AntigravityDisplay::Separate,
+            antigravity_path: String::new(),
             ask_claude: false,
             ask_codex: false,
             orca: false,
@@ -1330,6 +1348,9 @@ impl Default for Ai {
     }
 }
 impl Ai {
+    pub fn antigravity_enabled(&self) -> bool {
+        self.antigravity_app || self.antigravity_cli || self.antigravity_ide || self.antigravity_vscode
+    }
     /// What to show for a limit of which this share, 0–1, is used.
     pub fn shown(&self, used: f32) -> f32 {
         match self.count {
