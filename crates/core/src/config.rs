@@ -1015,6 +1015,10 @@ pub struct Alerts {
     pub card: Corner,
     /// Keep the banners of Windows off the screen meanwhile.
     pub only_ours: bool,
+    /// Suppress Windows Do Not Disturb banners via COM (`IQuietHoursSettings`) so only WinDrift chimes/shows toasts.
+    pub only_windrift: bool,
+    /// Play a notification sound when Windows is silenced or suppressing banners.
+    pub sound: bool,
     /// Tell about a window that flashes, too.
     pub flashing: bool,
     /// Where, while the bar is on every screen.
@@ -1302,6 +1306,8 @@ impl Default for Alerts {
             in_pill: true,
             card: Corner::Off,
             only_ours: false,
+            only_windrift: false,
+            sound: true,
             flashing: false,
             screen: TellOn::All,
             codes: true,

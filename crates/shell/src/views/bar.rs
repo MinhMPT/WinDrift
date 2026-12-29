@@ -1416,6 +1416,34 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
             if let Some((label, name, act, w)) = super::note::extra(f.sh, t) {
                 f.add(w, |ui, r| ui.button(r.center(w, 28.0), None, &label, Kind::Normal, act).label = name.into());
                 f.gap(6.0);
+            } else if !n.inputs.is_empty() || !n.actions.is_empty() {
+                let has_input = !n.inputs.is_empty();
+                if has_input {
+                    let label = if n.inputs.iter().any(|i| matches!(i.kind, smooth_core::toast::InputKind::Text { .. })) { tr("Reply") } else { tr("Options") };
+                    let bw = (f.sh.measure(label, 12.0, 600, None).0 + 20.0).clamp(52.0, 96.0).ceil();
+                    let id = n.id;
+                    f.add(bw, |ui, r| {
+                        ui.button(r.center(bw, 28.0), None, label, Kind::Primary, Act::Open(What::NoteReply(id)));
+                    });
+                    f.gap(6.0);
+                } else {
+                    let mut shown = 0;
+                    for (idx, act) in n.actions.iter().enumerate() {
+                        if shown >= 2 {
+                            break;
+                        }
+                        let label = if !act.content.trim().is_empty() { act.content.trim() } else { tr("Dismiss") };
+                        let bw = (f.sh.measure(label, 12.0, 600, None).0 + 18.0).clamp(48.0, 100.0).ceil();
+                        let kind = if shown == 0 && n.scenario.is_persistent() { Kind::Primary } else { Kind::Normal };
+                        let id = n.id;
+                        let lbl = label.to_string();
+                        f.add(bw, |ui, r| {
+                            ui.button(r.center(bw, 28.0), None, &lbl, kind, Act::NoteAction(id, idx));
+                        });
+                        f.gap(6.0);
+                        shown += 1;
+                    }
+                }
             }
             f.add(30.0, |ui, r| {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));

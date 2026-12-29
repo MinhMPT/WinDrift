@@ -59,6 +59,8 @@ pub enum What {
     Tip(String),
     /// A notification on a card in a corner of the screen.
     Note,
+    /// Interactive floating reply panel for a notification with inputs/actions.
+    NoteReply(u32),
     Settings(Page),
     Welcome(u8),
 }
@@ -120,6 +122,8 @@ pub enum Menu {
     Limits,
     Stash(u64),
     StashTransform(u64),
+    /// Dropdown options for a `<input type="selection">` on a notification.
+    NoteSelect(u32, String),
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
     /// A program that may have nothing but its icon in the notification area.
@@ -188,6 +192,8 @@ pub enum Field {
     AntigravityPath,
     /// Optional extra browser downloads directory.
     DownloadsDir,
+    /// Interactive `<input type="text">` field inside a notification reply card.
+    NoteInput(u8),
     Filter,
     /// The search in what was copied.
     Clips,
@@ -338,6 +344,9 @@ pub enum Act {
     NotesDismiss(Vec<u32>),
     /// Show all notifications of a sender, or only the newest again.
     Unfold(String),
+    NoteExpand(u32),
+    NoteAction(u32, usize),
+    NotePick(u32, String, String),
     NotesClear,
     DownloadDismiss(String),
     DownloadsClear,
@@ -709,6 +718,10 @@ pub struct State {
     pub notes_denied: bool,
     /// The sender whose notifications are all listed.
     pub unfolded: Option<String>,
+    /// The notification whose inline reply controls are currently expanded in Home.
+    pub note_open: Option<u32>,
+    /// Selected option id for `<input type="selection">` fields, keyed by `(note_id, input_id)`.
+    pub note_selections: HashMap<(u32, String), String>,
     pub toast: Option<Toast>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
@@ -925,6 +938,8 @@ impl State {
             notes: vec![],
             notes_denied: false,
             unfolded: None,
+            note_open: None,
+            note_selections: HashMap::new(),
             toast: None,
             code: None,
             shot: None,
@@ -1358,7 +1373,11 @@ impl State {
     /// What it shows when that moment is over.
     pub fn pill_below(&self, monitor: isize) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now && self.tells(monitor) && self.cfg.alerts.card == Corner::Off);
+        let toast = self
+            .toast
+            .as_ref()
+            .filter(|t| (t.until > now || t.note.scenario.is_persistent()) && self.tells(monitor) && self.cfg.alerts.card == Corner::Off)
+            .map(|t| if t.note.scenario.is_persistent() { now + Duration::from_secs(3600) } else { t.until });
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         let (dl_active, dl_done) = self.pill_downloads();
         let has_dl = !dl_active.is_empty() || !dl_done.is_empty();
@@ -1529,6 +1548,16 @@ impl State {
     pub fn note(&self, id: u32) -> Option<&os::notify::Note> {
         self.toast.iter().map(|t| &t.note).chain(&self.notes).find(|n| n.id == id)
     }
+    pub fn note_selection<'a>(&'a self, n: &'a os::notify::Note, input_id: &str) -> Option<&'a str> {
+        if let Some(chosen) = self.note_selections.get(&(n.id, input_id.to_string())) {
+            return Some(chosen.as_str());
+        }
+        let inp = n.inputs.iter().find(|i| i.id == input_id)?;
+        match &inp.kind {
+            smooth_core::toast::InputKind::Selection { default_id, options } => default_id.as_deref().or_else(|| options.first().map(|o| o.id.as_str())),
+            _ => None,
+        }
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -1592,6 +1621,10 @@ pub mod tests {
             source: None,
             asks: false,
             tray: None,
+            silent: false,
+            scenario: Default::default(),
+            inputs: vec![],
+            actions: vec![],
         };
         let balloon = note(0, "Mail", "there", 100);
         let filed = [note(1, "Mail", "there", 101), note(2, "Some.Program", "there", 100), note(3, "Chat", "there", 100), note(4, "Mail", "you", 100), note(5, "Mail", "there", 90)];
@@ -1675,7 +1708,23 @@ pub mod tests {
     fn a_stale_notification_click_cannot_open_a_different_toast() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let note =
-            |id| os::notify::Note { id, app: String::new(), aumid: String::new(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+            |id| os::notify::Note {
+            id,
+            app: String::new(),
+            aumid: String::new(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            silent: false,
+            scenario: Default::default(),
+            inputs: vec![],
+            actions: vec![],
+        };
         st.notes.push(note(1));
         st.toast = Some(Toast { note: note(2), until: Instant::now(), to: To::Sender });
         assert_eq!(st.note(1), Some(&note(1)));
@@ -1707,7 +1756,23 @@ pub mod tests {
     #[test]
     fn news_is_in_the_pill_or_on_a_card() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let note = os::notify::Note { id: 1, app: "a".into(), aumid: String::new(), title: "b".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let note = os::notify::Note {
+            id: 1,
+            app: "a".into(),
+            aumid: String::new(),
+            title: "b".into(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            silent: false,
+            scenario: Default::default(),
+            inputs: vec![],
+            actions: vec![],
+        };
         st.toast = Some(Toast { note, until: Instant::now() + Duration::from_secs(60), to: To::Sender });
         assert!(st.pill(1) == Pill::Toast && st.card(1).is_none());
         st.cfg.alerts.card = Corner::TopRight;

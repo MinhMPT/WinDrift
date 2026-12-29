@@ -469,6 +469,8 @@ fn keys_of(p: Page) -> &'static [&'static str] {
             "alerts.in_pill",
             "alerts.card",
             "alerts.only_ours",
+            "alerts.only_windrift",
+            "alerts.sound",
             "alerts.flashing",
             "alerts.screen",
             "alerts.codes",
@@ -1170,7 +1172,9 @@ fn alerts(l: &mut List) {
         l.button(tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"), tr("Open settings"), Act::Url("ms-settings:privacy-notifications".into()));
     }
     if cfg.alerts.in_pill {
+        l.toggle(tr("Play notification sound"), tr("Plays a chime when Windows is silenced"), cfg.alerts.sound, |c| c.alerts.sound ^= true);
         l.toggle(tr("Hide the banners of Windows"), tr("Except for calls, alarms and reminders, which have buttons"), cfg.alerts.only_ours, |c| c.alerts.only_ours ^= true);
+        l.toggle(tr("Suppress Windows banners via Do Not Disturb"), tr("Overrides Focus Assist to Alarms Only and restores it on exit"), cfg.alerts.only_windrift, |c| c.alerts.only_windrift ^= true);
         l.toggle(tr("When a window or a tray icon flashes"), tr("Some messengers do nothing else when somebody writes"), cfg.alerts.flashing, |c| c.alerts.flashing ^= true);
     }
 }

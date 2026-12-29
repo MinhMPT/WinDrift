@@ -962,7 +962,7 @@ impl App {
                 if let (Some(t), Some((_, Slot::Note, _))) = (&mut self.st.toast, self.hover) {
                     t.until = t.until.max(now + Duration::from_secs(1));
                 }
-                if self.st.toast.as_ref().is_some_and(|t| t.until <= now) {
+                if self.st.toast.as_ref().is_some_and(|t| t.until <= now && !t.note.scenario.is_persistent()) {
                     self.st.toast = None;
                 }
                 if self.st.code.as_ref().is_some_and(|c| c.until <= now) {
@@ -2875,6 +2875,7 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
+            What::NoteReply(id) => self.prepare_note_inputs(*id),
             What::Settings(_) => {
                 self.st.drafts.remove(&Field::Find);
                 let c = &self.st.cfg;
@@ -3035,6 +3036,14 @@ impl App {
         }
         match e {
             notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Invoked { id, ok, error } => {
+                if ok {
+                    self.dismiss(id);
+                } else {
+                    self.say(tr("Action could not be sent"), error.as_deref().unwrap_or(""));
+                }
+                return;
+            }
             notify::Event::All(v, new) => {
                 self.st.notes_denied = false;
                 self.st.notes = v;
@@ -3062,6 +3071,12 @@ impl App {
         let off = self.st.cfg.hides_banners() && !self.st.notes_denied && !self.run.trial && !self.run.hands_off;
         if wins::NO_BANNERS.swap(off, Relaxed) && !off {
             wins::let_banner();
+        }
+        let dnd = self.st.cfg.alerts.only_windrift && self.st.cfg.alerts.in_pill && !self.st.notes_denied && !self.run.trial && !self.run.hands_off;
+        if dnd && !notify::windows_banners_suppressed() {
+            util::thread("dnd-on", notify::suppress_windows_banners);
+        } else if !dnd && notify::windows_banners_suppressed() {
+            util::thread("dnd-off", notify::restore_windows_banners);
         }
     }
     /// Do others see the screen? Asked when there is something to tell, so nobody has to watch for it.
@@ -3104,8 +3119,12 @@ impl App {
             }
         }
         if self.st.cfg.alerts.in_pill && !self.quiet() {
+            let play = self.st.cfg.alerts.sound && !n.silent && notify::windows_silenced();
             self.st.toast = Some(Toast { note: n, until: Instant::now() + secs, to: To::Sender });
             self.st.told_on = self.teller();
+            if play {
+                notify::play_sound();
+            }
             self.dirty |= topic::NOTES;
         }
     }
@@ -3116,7 +3135,23 @@ impl App {
         if alerts.flashing && !told && !alerts.muted.iter().chain(&alerts.no_flash).any(|m| m == id) {
             let app = self.st.app_name(id);
             let body = tr("Wants your attention").into();
-            self.toast(notify::Note { id: 0, app: app.clone(), aumid: id.into(), title: app, body, at: util::now(), face: None, click: None, source: None, tray: None, asks: false });
+            self.toast(notify::Note {
+                id: 0,
+                app: app.clone(),
+                aumid: id.into(),
+                title: app,
+                body,
+                at: util::now(),
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+                silent: false,
+                scenario: Default::default(),
+                inputs: vec![],
+                actions: vec![],
+            });
             if let Some(t) = self.st.toast.as_mut().filter(|t| t.note.aumid == id) {
                 t.to = To::Flash;
             }
@@ -3178,6 +3213,10 @@ impl App {
             source: None,
             tray: None,
             asks: false,
+            silent: false,
+            scenario: Default::default(),
+            inputs: vec![],
+            actions: vec![],
         };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         self.st.told_on = self.teller();
@@ -3298,7 +3337,23 @@ impl App {
                 let id = self.st.app_of(util::process_path(tray::window_pid(hwnd)).unwrap_or_default());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, click: None, source: None, tray: icon, asks: false });
+                    self.toast(notify::Note {
+            id: 0,
+            app,
+            aumid: id,
+            title,
+            body,
+            at: util::now(),
+            face: None,
+            click: None,
+            source: None,
+            tray: icon,
+            asks: false,
+            silent: false,
+            scenario: Default::default(),
+            inputs: vec![],
+            actions: vec![],
+        });
                 }
             }
         }
@@ -3756,6 +3811,7 @@ impl App {
     fn leave(&mut self) {
         self.end_peek();
         wins::let_banner();
+        notify::restore_windows_banners();
         // From now on nobody is told that this copy is running, so another one can take its place.
         win::destroy(self.host);
         self.screen_time();

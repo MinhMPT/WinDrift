@@ -45,6 +45,7 @@ fn again(code: u32, lived: Duration, before: u32) -> Option<u32> {
 
 /// Everything we have changed about Explorer.
 pub fn give_back() {
+    smooth_platform::notify::restore_windows_banners();
     smooth_platform::indicator::restore();
     let rooms = taskbar::hidden().then(taskbar::Rooms::now);
     taskbar::restore();

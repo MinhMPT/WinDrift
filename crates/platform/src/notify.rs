@@ -2,17 +2,18 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::{Asks, Looks};
-use smooth_core::toast::{asks, click_named, face, lines, session, source, tag_words, Click, Face};
+use smooth_core::toast::{actions, asks, click_named, face, lines, scenario, session, silent, source, tag_words, Action, ActivationType, Click, Face, Input, Scenario};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 use windows::core::*;
-use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_LOCAL_SERVER};
+use windows::Win32::System::Com::{CoAllowSetForegroundWindow, CoCreateInstance, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-use windows::Win32::UI::Notifications::INotificationActivationCallback;
+use windows::Win32::UI::Notifications::{INotificationActivationCallback, NOTIFICATION_USER_INPUT_DATA};
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
 
@@ -33,6 +34,14 @@ pub struct Note {
     pub tray: Option<crate::tray::Icon>,
     /// It waits for an answer, which only the banner of Windows can take.
     pub asks: bool,
+    /// `<audio silent="true"/>`: the sender asked not to chime.
+    pub silent: bool,
+    /// Persistent scenario (`incomingCall`, `alarm`, `reminder`) or default.
+    pub scenario: Scenario,
+    /// `<input>` fields parsed from `<actions>`.
+    pub inputs: Vec<Input>,
+    /// `<action>` buttons parsed from `<actions>`.
+    pub actions: Vec<Action>,
 }
 impl Note {
     /// The program, and the website if there is one.
@@ -46,12 +55,15 @@ pub enum Event {
     Denied,
     /// Everything there is, and which of it is new.
     All(Vec<Note>, Vec<u32>),
+    /// Outcome of invoking a notification action button.
+    Invoked { id: u32, ok: bool, error: Option<String> },
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Cmd {
     Look,
     Remove(u32),
     Clear,
+    Invoke { id: u32, aumid: String, arguments: String, activation: ActivationType, inputs: Vec<(String, String)> },
     /// The end of it. Without this it goes on, even when nobody can ask for anything any more.
     Stop,
 }
@@ -106,6 +118,8 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
         let values: Vec<(String, String)> = values.into_iter().filter_map(|r| <[String; 2]>::try_from(r).ok()).map(|[k, v]| (k, v)).collect();
         let mut lines = lines(&xml, &values);
         let title = if lines.is_empty() { String::new() } else { lines.remove(0) };
+        let (inputs, actions) = actions(&xml);
+        let sc = scenario(&xml);
         out.push(Note {
             id,
             app: known.iter().find(|n| n.aumid == sender).map_or_else(|| crate::apps::sender_name(&sender), |n| n.app.clone()),
@@ -116,8 +130,12 @@ fn notes(db: &Db, now: i64, booted: i64, known: &[Note]) -> Option<Vec<Note>> {
             at: at.parse::<i64>().unwrap_or(0) / SECOND - EPOCH,
             face: face(&xml),
             source: source(&xml, &values),
-            asks: asks(&xml),
+            asks: sc.is_persistent() || asks(&xml),
             tray: None,
+            silent: silent(&xml),
+            scenario: sc,
+            inputs,
+            actions,
         });
     }
     Some(out)
@@ -149,6 +167,10 @@ fn ask(n: &UserNotification) -> Result<Note> {
         // There is no telling, so Windows had better show it.
         asks: true,
         tray: None,
+        silent: false,
+        scenario: Scenario::Default,
+        inputs: vec![],
+        actions: vec![],
     })
 }
 
@@ -174,6 +196,193 @@ fn tell(class: &GUID, aumid: &str, words: &str) -> Result<()> {
         let _ = CoAllowSetForegroundWindow(&who, None);
         who.Activate(&HSTRING::from(aumid), &HSTRING::from(words), &[])
     }
+}
+
+fn invoke_com(aumid: String, arguments: String, inputs: Vec<(String, String)>) -> (bool, Option<String>) {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    unsafe {
+        let init_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let res = (|| -> std::result::Result<(), String> {
+            let clsid = crate::apps::listener(&aumid).ok_or_else(|| "no_clsid".to_string())?;
+            let cb: INotificationActivationCallback = CoCreateInstance(&clsid, None, CLSCTX_LOCAL_SERVER | CLSCTX_INPROC_SERVER).map_err(|e| e.message())?;
+            let _ = CoAllowSetForegroundWindow(&cb, None);
+            let wide_inputs: Vec<(HSTRING, HSTRING)> = inputs.into_iter().map(|(k, v)| (HSTRING::from(k), HSTRING::from(v))).collect();
+            let data: Vec<NOTIFICATION_USER_INPUT_DATA> = wide_inputs.iter().map(|(k, v)| NOTIFICATION_USER_INPUT_DATA { Key: PCWSTR(k.as_ptr()), Value: PCWSTR(v.as_ptr()) }).collect();
+            cb.Activate(&HSTRING::from(&aumid), &HSTRING::from(&arguments), &data).map_err(|e| e.message())
+        })();
+        if init_ok {
+            CoUninitialize();
+        }
+        match res {
+            Ok(()) => (true, None),
+            Err(e) => (false, Some(e)),
+        }
+    }
+}
+
+/// Plays the Windows notification sound asynchronously without blocking the UI thread.
+pub fn play_sound() {
+    use windows::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
+    unsafe {
+        if PlaySoundW(w!("Notification.Default"), None, SND_ALIAS | SND_ASYNC | SND_NODEFAULT).as_bool() {
+            return;
+        }
+        let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let wav = root.join(r"Media\Windows Notify System Generic.wav");
+        if wav.is_file() {
+            let path = HSTRING::from(wav.as_os_str());
+            let _ = PlaySoundW(&path, None, SND_FILENAME | SND_ASYNC | SND_NODEFAULT);
+        }
+    }
+}
+
+fn windows_quiet_hours() -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    const WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED: u64 = 0x0D83_063E_A3BF_1C75;
+    type NtQueryWnfStateDataFn = unsafe extern "system" fn(*const u64, *const std::ffi::c_void, *const std::ffi::c_void, *mut u32, *mut u32, *mut u32) -> i32;
+    unsafe {
+        let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else { return false };
+        let Some(proc) = GetProcAddress(ntdll, s!("NtQueryWnfStateData")) else { return false };
+        let query: NtQueryWnfStateDataFn = std::mem::transmute(proc);
+        let (mut stamp, mut profile, mut len) = (0u32, 0u32, size_of::<u32>() as u32);
+        let status = query(&WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED, std::ptr::null(), std::ptr::null(), &mut stamp, &mut profile, &mut len);
+        status == 0 && len >= size_of::<u32>() as u32 && profile != 0
+    }
+}
+
+fn windows_sound_enabled() -> bool {
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+    let mut val = 1u32;
+    let mut size = size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings"),
+            w!("NOC_GLOBAL_SETTING_ALLOW_NOTIFICATION_SOUND"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(&mut val as *mut _ as *mut _),
+            Some(&mut size),
+        )
+    };
+    if status == ERROR_SUCCESS {
+        val != 0
+    } else {
+        true
+    }
+}
+
+fn windows_accepts_notifications() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_ACCEPTS_NOTIFICATIONS};
+    matches!(unsafe { SHQueryUserNotificationState() }, Ok(QUNS_ACCEPTS_NOTIFICATIONS) | Err(_))
+}
+
+fn is_windows_silenced(quiet_hours: bool, sound_enabled: bool, accepts: bool) -> bool {
+    quiet_hours || !sound_enabled || !accepts
+}
+
+const CLSID_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0xf53321fa_34f8_4b7f_b9a3_361877cb94cf);
+const IID_I_QUIET_HOURS_SETTINGS: GUID = GUID::from_u128(0x6bff4732_81ec_4ffb_ae67_b6c1bc29631f);
+const SUPPRESSED_PROFILE: &str = "Microsoft.QuietHoursProfile.AlarmsOnly";
+const DEFAULT_PROFILE: &str = "Microsoft.QuietHoursProfile.Unrestricted";
+
+#[repr(C)]
+struct IQuietHoursSettingsVtbl {
+    base: IUnknown_Vtbl,
+    get_user_selected_profile: unsafe extern "system" fn(*mut std::ffi::c_void, *mut PWSTR) -> HRESULT,
+    put_user_selected_profile: unsafe extern "system" fn(*mut std::ffi::c_void, PCWSTR) -> HRESULT,
+}
+
+fn with_quiet_hours<T>(f: impl FnOnce(*mut std::ffi::c_void, &IQuietHoursSettingsVtbl) -> Option<T>) -> Option<T> {
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    unsafe {
+        let init_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let res = (|| {
+            let unk: IUnknown = CoCreateInstance(&CLSID_QUIET_HOURS_SETTINGS, None, CLSCTX_LOCAL_SERVER).ok()?;
+            let mut raw = std::ptr::null_mut();
+            let hr = (Interface::vtable(&unk).QueryInterface)(unk.as_raw(), &IID_I_QUIET_HOURS_SETTINGS, &mut raw);
+            if hr.is_err() || raw.is_null() {
+                return None;
+            }
+            let vtbl = &**(raw as *const *const IQuietHoursSettingsVtbl);
+            let out = f(raw, vtbl);
+            (vtbl.base.Release)(raw);
+            out
+        })();
+        if init_ok {
+            CoUninitialize();
+        }
+        res
+    }
+}
+
+fn get_quiet_profile() -> Option<String> {
+    use windows::Win32::System::Com::CoTaskMemFree;
+    with_quiet_hours(|raw, vtbl| unsafe {
+        let mut ptr = PWSTR::null();
+        let hr = (vtbl.get_user_selected_profile)(raw, &mut ptr);
+        if hr.is_err() || ptr.is_null() {
+            return None;
+        }
+        let s = ptr.to_string().ok();
+        CoTaskMemFree(Some(ptr.0 as _));
+        s
+    })
+}
+
+fn set_quiet_profile(profile: &str) -> bool {
+    let wide = HSTRING::from(profile);
+    with_quiet_hours(|raw, vtbl| unsafe { (vtbl.put_user_selected_profile)(raw, PCWSTR(wide.as_ptr())).is_ok().then_some(()) }).is_some()
+}
+
+fn quiet_note() -> PathBuf {
+    crate::util::data_dir().join("quiet.txt")
+}
+
+fn quiet_restore_target(saved: &str) -> &str {
+    let trimmed = saved.trim();
+    if trimmed.is_empty() {
+        DEFAULT_PROFILE
+    } else {
+        trimmed
+    }
+}
+
+static QUIET_LOCK: Mutex<()> = Mutex::new(());
+
+/// Whether WinDrift has saved and overridden Windows' Do Not Disturb profile.
+pub fn windows_banners_suppressed() -> bool {
+    quiet_note().exists()
+}
+
+/// Switches Windows Do Not Disturb to Alarms Only while WinDrift runs so only WinDrift shows
+/// banners and plays chimes, saving the previous profile to `quiet.txt` for safe restoration.
+pub fn suppress_windows_banners() {
+    let _g = QUIET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = quiet_note();
+    if !path.exists() {
+        let Some(prev) = get_quiet_profile().filter(|s| !s.trim().is_empty()) else { return };
+        if smooth_core::store::write_atomic(&path, prev.trim().as_bytes()).is_err() {
+            return;
+        }
+    }
+    let _ = set_quiet_profile(SUPPRESSED_PROFILE);
+}
+
+/// Restores Windows' previous Do Not Disturb profile from `quiet.txt` if WinDrift overrode it.
+pub fn restore_windows_banners() {
+    let _g = QUIET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = quiet_note();
+    let Ok(saved) = std::fs::read_to_string(&path) else { return };
+    let target = quiet_restore_target(&saved);
+    let _ = set_quiet_profile(target);
+    let _ = std::fs::remove_file(path);
+}
+
+/// Whether Windows is currently suppressing its own toast sound.
+pub fn windows_silenced() -> bool {
+    windows_banners_suppressed() || is_windows_silenced(windows_quiet_hours(), windows_sound_enabled(), windows_accepts_notifications())
 }
 
 /// Removing or clearing a notification through the listener does not always take: Windows keeps handing
@@ -215,6 +424,28 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     for n in &last {
                         let _ = l.RemoveNotification(n.id);
                         gone.insert(n.id);
+                    }
+                    looks.again();
+                }
+                Ok(Cmd::Invoke { id, aumid, arguments, activation, inputs }) => {
+                    match activation {
+                        ActivationType::SystemDismiss => {
+                            let _ = l.RemoveNotification(id);
+                            gone.insert(id);
+                            looks.again();
+                            post(Event::Invoked { id, ok: true, error: None });
+                        }
+                        ActivationType::Protocol => {
+                            crate::util::open(&arguments);
+                            post(Event::Invoked { id, ok: true, error: None });
+                        }
+                        ActivationType::Foreground | ActivationType::Background => {
+                            let post = post.clone();
+                            crate::util::thread("note-invoke", move || {
+                                let (ok, error) = invoke_com(aumid, arguments, inputs);
+                                post(Event::Invoked { id, ok, error });
+                            });
+                        }
                     }
                     looks.again();
                 }
@@ -338,7 +569,23 @@ mod tests {
         ] {
             db.rows(sql, 0).unwrap();
         }
-        let known = Note { id: 9, app: "Some app".into(), aumid: "Some.App".into(), title: String::new(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false };
+        let known = Note {
+            id: 9,
+            app: "Some app".into(),
+            aumid: "Some.App".into(),
+            title: String::new(),
+            body: String::new(),
+            at: 0,
+            face: None,
+            click: None,
+            source: None,
+            tray: None,
+            asks: false,
+            silent: false,
+            scenario: Scenario::Default,
+            inputs: vec![],
+            actions: vec![],
+        };
         let all = notes(&db, 1000, 500 * SECOND, std::slice::from_ref(&known)).unwrap();
         assert_eq!(all.iter().map(|n| n.id).collect::<Vec<_>>(), [1, 3, 4, 8], "2 has run out, 5 is no toast, 6 and 7 are from before the restart");
         assert_eq!(all[0], Note { id: 1, title: "Hi".into(), body: "there".into(), at: 900, ..known });

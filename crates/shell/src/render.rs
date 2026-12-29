@@ -1139,6 +1139,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         source: None,
         asks: false,
         tray: None,
+        silent: false,
+        scenario: Default::default(),
+        inputs: vec![],
+        actions: vec![],
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),

@@ -71,7 +71,7 @@ pub fn floats(st: &State, w: &What) -> bool {
 /// The island that normally expands, even when the panel is set to float.
 pub fn panel_owner(w: &What) -> Option<Island> {
     match w {
-        What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update => Some(Island::Pill),
+        What::Home | What::Player | What::Start | What::Code | What::Clips | What::Shot | What::Update | What::NoteReply(_) => Some(Island::Pill),
         What::Quick(_) => Some(Island::Status),
         _ => layout::widget_owner(w),
     }
@@ -188,6 +188,8 @@ pub struct Shown {
     /// An island that is being dragged: on which screen, and where its middle is. On the others it only changes places.
     pub held: Option<(isize, Island, f32)>,
     pub cargo: Option<Cargo>,
+    /// Offset applied to the pill toast while swiping toward the dock edge.
+    pub toast_swipe: (f32, f32),
 }
 
 /// The layers of a screen, from the top.
@@ -607,6 +609,11 @@ impl Overlay {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
                 let (len, all) = (edge.turn((p.1.w, p.1.h)).0, edge.turn((self.ctx.w, self.ctx.h)).0);
                 p.1 = edge.slide(p.1, (at - len / 2.0).clamp(0.0, (all - len).max(0.0)));
+            }
+        }
+        if (shown.toast_swipe.0 != 0.0 || shown.toast_swipe.1 != 0.0) && st.pill(self.m.id) == Pill::Toast && panel.is_none() {
+            if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
+                p.1 = p.1.offset(shown.toast_swipe.0, shown.toast_swipe.1);
             }
         }
         self.depth = layout::strip(st);

@@ -217,6 +217,8 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
                 Tab::Lyrics => no_words(ui, list),
             }
+        } else if on == Tab::Notes {
+            ui.out.body = Some((list, note_rows_height(st)));
         } else {
             let extra = if on == Tab::Stash { 34.0 } else { 0.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
@@ -563,28 +565,37 @@ pub fn body(ui: &mut Ui) {
         }
         Tab::Notes => {
             let rows = st.note_rows();
+            let row_heights: Vec<f32> = rows.iter().map(|r| 62.0 + note_row_extra(st, &st.notes[r.i])).collect();
             if let Some(first) = rows.iter().position(|r| r.open) {
-                let n = rows.iter().filter(|r| r.open).count();
-                ui.plate(rect(a.x, a.y + first as f32 * h + 1.0, a.w, n as f32 * h - 2.0), 12.0, c.card);
+                let y_off: f32 = row_heights[..first].iter().sum();
+                let gh: f32 = rows.iter().zip(&row_heights).filter(|(r, _)| r.open).map(|(_, h)| *h).sum();
+                ui.plate(rect(a.x, a.y + y_off + 1.0, a.w, gh - 2.0), 12.0, c.card);
             }
-            for row in rows {
+            for (row, rh) in rows.into_iter().zip(row_heights) {
                 let n = &st.notes[row.i];
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                ui.spot(hit, &pair(n.whole_sender(), format!("{}. {}", n.title, n.body)), 12.0, Act::NoteOpen(n.id)).alt = super::note::about(st, n, false).unwrap_or(Act::None);
-                r.cut_left(8.0);
-                ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
-                r.cut_left(10.0);
-                let close = r.cut_right(30.0).center(28.0, 28.0);
+                let mut r = a.cut_top(rh);
+                let hit = rect(r.x, r.y + 1.0, r.w, 60.0);
+                let act = if !n.inputs.is_empty() || !n.actions.is_empty() { Act::NoteExpand(n.id) } else { Act::NoteOpen(n.id) };
+                ui.spot(hit, &pair(n.whole_sender(), format!("{}. {}", n.title, n.body)), 12.0, act).alt = super::note::about(st, n, false).unwrap_or(Act::None);
+                let top = r.cut_top(62.0);
+                let mut t = top;
+                t.cut_left(8.0);
+                let av = t.cut_left(34.0).center(32.0, 32.0);
+                ui.sender(n, av);
+                if n.scenario.is_persistent() {
+                    ui.p.circle(av.right() - 1.0, av.y + 1.0, 4.0, c.accent);
+                }
+                t.cut_left(10.0);
+                let close = t.cut_right(30.0).center(28.0, 28.0);
                 if row.open || row.behind.is_empty() {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
                 } else {
                     ui.icon_button(close, g::CLOSE, tr("Dismiss all"), Act::NotesDismiss(std::iter::once(n.id).chain(row.behind.iter().copied()).collect()));
                 }
-                ui.right(&ago(st, n.at), rect(r.right() - 60.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.headline(&n.title, n.source.as_deref(), rect(r.x, r.y + 6.0, r.w - 64.0, 20.0), 13.0);
+                ui.right(&ago(st, n.at), rect(t.right() - 60.0, t.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+                ui.headline(&n.title, n.source.as_deref(), rect(t.x, t.y + 6.0, t.w - 64.0, 20.0), 13.0);
                 let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                let mut words = rect(r.x, r.y + 25.0, r.w, 32.0);
+                let mut words = rect(t.x, t.y + 25.0, t.w, 32.0);
                 if let Some(from) = row.group {
                     let b = words.cut_right(60.0);
                     let b = rect(b.x + 4.0, b.y + 3.0, 54.0, 24.0);
@@ -595,8 +606,183 @@ pub fn body(ui: &mut Ui) {
                     ui.spot(b, label, 12.0, Act::Unfold(from)).detail = n.app.clone();
                 }
                 ui.p.text(&body, words, smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+                if !n.inputs.is_empty() || !n.actions.is_empty() {
+                    let mut extra = r.inset(12.0, 2.0);
+                    if st.note_open == Some(n.id) {
+                        draw_note_inputs(ui, n, &mut extra);
+                        if !n.actions.is_empty() {
+                            draw_note_actions(ui, n, &mut extra);
+                        }
+                    } else {
+                        draw_note_collapsed_buttons(ui, n, extra.cut_top(28.0));
+                    }
+                }
             }
         }
+    }
+}
+
+const NOTE_PANEL_W: f32 = 380.0;
+
+fn action_label(act: &smooth_core::toast::Action) -> String {
+    if !act.content.trim().is_empty() {
+        act.content.trim().to_string()
+    } else if act.activation == smooth_core::toast::ActivationType::SystemDismiss {
+        tr("Dismiss").to_string()
+    } else {
+        tr("Send").to_string()
+    }
+}
+
+fn inputs_height(n: &smooth_platform::notify::Note) -> f32 {
+    n.inputs.iter().map(|inp| 38.0 + if inp.title.is_some() { 18.0 } else { 0.0 }).sum()
+}
+
+fn actions_row_height(ui_w: f32, actions: &[smooth_core::toast::Action]) -> f32 {
+    if actions.is_empty() {
+        return 0.0;
+    }
+    if actions.len() > 3 && ui_w < 430.0 {
+        68.0
+    } else {
+        34.0
+    }
+}
+
+fn note_row_extra(st: &State, n: &smooth_platform::notify::Note) -> f32 {
+    if n.inputs.is_empty() && n.actions.is_empty() {
+        return 0.0;
+    }
+    if st.note_open == Some(n.id) {
+        inputs_height(n) + actions_row_height(W - PAD * 2.0 - 24.0, &n.actions) + 10.0
+    } else {
+        34.0
+    }
+}
+
+fn note_rows_height(st: &State) -> f32 {
+    st.note_rows().iter().map(|r| 62.0 + note_row_extra(st, &st.notes[r.i])).sum()
+}
+
+fn draw_note_inputs(ui: &mut Ui, n: &smooth_platform::notify::Note, a: &mut Rect) {
+    use smooth_core::toast::InputKind;
+    let c = ui.c;
+    for (idx, inp) in n.inputs.iter().enumerate() {
+        if let Some(title) = &inp.title {
+            ui.text(title, a.cut_top(18.0), 11.5, 600, c.dim);
+        }
+        let r = a.cut_top(32.0);
+        a.cut_top(6.0);
+        match &inp.kind {
+            InputKind::Text { placeholder, .. } => {
+                let ph = placeholder.as_deref().unwrap_or_else(|| tr("Reply…"));
+                ui.field(r, Field::NoteInput(idx as u8), ph, None, 13.0);
+            }
+            InputKind::Selection { options, .. } => {
+                let chosen_id = ui.st.note_selection(n, &inp.id);
+                let label = options.iter().find(|o| Some(o.id.as_str()) == chosen_id).or_else(|| options.first()).map_or("", |o| o.content.as_str());
+                ui.p.fill(r, 10.0, c.well);
+                let mut inner = r.inset(12.0, 0.0);
+                ui.p.icon(g::DOWN, inner.cut_right(16.0), 10.0, c.dim);
+                inner.cut_right(6.0);
+                ui.text(label, inner, 12.5, 400, c.text);
+                ui.spot(r, label, 10.0, Act::Open(What::Menu(Menu::NoteSelect(n.id, inp.id.clone()))));
+            }
+        }
+    }
+}
+
+fn draw_note_actions(ui: &mut Ui, n: &smooth_platform::notify::Note, a: &mut Rect) {
+    use smooth_core::toast::ActivationType;
+    let has_text = n.inputs.iter().any(|i| matches!(i.kind, smooth_core::toast::InputKind::Text { .. }));
+    let primary_idx = n.actions.iter().position(|act| has_text && act.input_id.is_some()).or_else(|| n.actions.iter().position(|act| act.activation != ActivationType::SystemDismiss));
+    let mut x = a.x;
+    let mut y = a.y;
+    let row_h = 28.0;
+    let gap = 6.0;
+    for (idx, act) in n.actions.iter().enumerate() {
+        let label = action_label(act);
+        let bw = (ui.p.measure(&label, 12.0, 600) + 22.0).clamp(56.0, a.w.min(180.0)).ceil();
+        if x > a.x && x + bw > a.right() {
+            x = a.x;
+            y += row_h + 6.0;
+        }
+        let kind = if primary_idx == Some(idx) { Kind::Primary } else { Kind::Normal };
+        ui.button(rect(x, y, bw, row_h), None, &label, kind, Act::NoteAction(n.id, idx));
+        x += bw + gap;
+    }
+}
+
+fn draw_note_collapsed_buttons(ui: &mut Ui, n: &smooth_platform::notify::Note, mut row: Rect) {
+    use smooth_core::toast::InputKind;
+    let has_text = n.inputs.iter().any(|i| matches!(i.kind, InputKind::Text { .. }));
+    let has_sel = n.inputs.iter().any(|i| matches!(i.kind, InputKind::Selection { .. }));
+    if has_text || has_sel {
+        let label = if has_text { tr("Reply") } else { tr("Options") };
+        let bw = (ui.p.measure(label, 12.0, 600) + 22.0).clamp(60.0, 120.0).ceil();
+        ui.button(row.cut_left(bw), None, label, Kind::Primary, Act::NoteExpand(n.id));
+        row.cut_left(6.0);
+    }
+    let mut used = 0;
+    for (idx, act) in n.actions.iter().enumerate() {
+        if used >= 2 {
+            break;
+        }
+        if act.input_id.is_some() && has_text {
+            continue;
+        }
+        let label = action_label(act);
+        let bw = (ui.p.measure(&label, 12.0, 600) + 20.0).clamp(52.0, 140.0).ceil();
+        if bw > row.w {
+            break;
+        }
+        let kind = if !has_text && !has_sel && used == 0 && n.scenario.is_persistent() { Kind::Primary } else { Kind::Normal };
+        ui.button(row.cut_left(bw), None, &label, kind, Act::NoteAction(n.id, idx));
+        row.cut_left(6.0);
+        used += 1;
+    }
+}
+
+pub fn note_panel_size(st: &State, sh: &smooth_compose::painter::Shared, ctx: Ctx, id: u32) -> (f32, f32) {
+    let w = NOTE_PANEL_W.min(ctx.w - 24.0);
+    let Some(n) = st.note(id) else { return (w, 120.0) };
+    let inner_w = w - PAD * 2.0;
+    let body_h = if n.body.is_empty() { 0.0 } else { sh.measure(&n.body, 12.5, 400, Some(inner_w)).1.clamp(18.0, 84.0) + 8.0 };
+    let h = PAD + 36.0 + 10.0 + 22.0 + body_h + inputs_height(n) + actions_row_height(inner_w, &n.actions) + PAD;
+    (w, h.min(ctx.h - 24.0))
+}
+
+pub fn note_panel_draw(ui: &mut Ui, id: u32) {
+    let (st, c) = (ui.st, ui.c);
+    let Some(n) = st.note(id) else {
+        return ui.empty(ui.p.area(), g::BELL, tr("No notifications"), "");
+    };
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let mut head = a.cut_top(36.0);
+    let avatar = head.cut_left(34.0).center(32.0, 32.0);
+    ui.sender(n, avatar);
+    if n.scenario.is_persistent() {
+        ui.p.circle(avatar.right() - 1.0, avatar.y + 1.0, 4.0, c.accent);
+    }
+    head.cut_left(10.0);
+    ui.icon_button(head.cut_right(28.0).center(26.0, 26.0), g::CLOSE, tr("Close"), Act::Close);
+    head.cut_right(4.0);
+    ui.icon_button(head.cut_right(28.0).center(26.0, 26.0), g::DELETE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    ui.text(&n.app, rect(head.x, head.y + 2.0, head.w, 18.0), 13.0, 600, c.text);
+    ui.text(&ago(st, n.at), rect(head.x, head.y + 19.0, head.w, 16.0), 11.5, 400, c.faint);
+    a.cut_top(10.0);
+
+    if !n.title.is_empty() {
+        ui.text(&n.title, a.cut_top(22.0), 14.0, 600, c.text);
+    }
+    if !n.body.is_empty() {
+        let bh = ui.p.shared().measure(&n.body, 12.5, 400, Some(a.w)).1.clamp(18.0, 84.0);
+        ui.p.text(&n.body, a.cut_top(bh), smooth_compose::TextStyle { size: 12.5, weight: 400, align: Align::Left, color: c.dim, wrap: true });
+        a.cut_top(8.0);
+    }
+    draw_note_inputs(ui, n, &mut a);
+    if !n.actions.is_empty() {
+        draw_note_actions(ui, n, &mut a);
     }
 }
 
@@ -742,7 +928,23 @@ mod tests {
 
     fn notes(n: u32) -> Vec<Note> {
         (1..=n)
-            .map(|id| Note { id, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, click: None, source: None, tray: None, asks: false })
+            .map(|id| Note {
+                id,
+                app: "Mail".into(),
+                aumid: String::new(),
+                title: "Hi".into(),
+                body: String::new(),
+                at: 0,
+                face: None,
+                click: None,
+                source: None,
+                tray: None,
+                asks: false,
+                silent: false,
+                scenario: Default::default(),
+                inputs: vec![],
+                actions: vec![],
+            })
             .collect()
     }
 

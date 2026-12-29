@@ -63,6 +63,12 @@ pub enum Grab {
     Rim(Island, f32, f32),
     /// An island being moved, and how far from its middle it is held.
     Island(Island, f32),
+    /// Swiping a notification toast toward the dock edge to dismiss it.
+    ToastSwipe {
+        id: u32,
+        start: (f32, f32),
+        toward: f32,
+    },
     /// A window hanging on the pointer by its picture.
     Window,
     /// Pressed beside the switcher, which is gone. Whoever lies there is not to get the release alone.
@@ -113,6 +119,29 @@ pub struct Touching {
 }
 /// How long what a finger has called stays without another touch: the bar from the edge, a panel that takes no keyboard.
 pub const RESTS: Duration = Duration::from_secs(4);
+
+/// Signed distance dragged toward the dock edge (all 4 edges).
+pub fn swipe_toward(edge: smooth_core::config::Edge, dx: f32, dy: f32) -> f32 {
+    match edge {
+        smooth_core::config::Edge::Bottom => dy,
+        smooth_core::config::Edge::Top => -dy,
+        smooth_core::config::Edge::Left => -dx,
+        smooth_core::config::Edge::Right => dx,
+    }
+}
+fn swipe_offset(edge: smooth_core::config::Edge, toward: f32) -> (f32, f32) {
+    let d = toward.clamp(0.0, SWIPE_MAX);
+    match edge {
+        smooth_core::config::Edge::Bottom => (0.0, d),
+        smooth_core::config::Edge::Top => (0.0, -d),
+        smooth_core::config::Edge::Left => (-d, 0.0),
+        smooth_core::config::Edge::Right => (d, 0.0),
+    }
+}
+const SWIPE_START: f32 = 6.0;
+const SWIPE_DISMISS: f32 = 18.0;
+const SWIPE_FLICK: f32 = 40.0;
+const SWIPE_MAX: f32 = 56.0;
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
@@ -247,6 +276,27 @@ impl App {
                         self.dirty |= topic::TRAY;
                         self.drag_tray();
                     }
+                    (Slot::Bar(Island::Pill), None) if self.shown.panel.is_none() && self.st.pill(self.screens[n].m.id) == Pill::Toast => {
+                        let (dx, dy) = (x - px, y - py);
+                        let edge = self.st.cfg.bar.edge;
+                        let toward = swipe_toward(edge, dx, dy);
+                        let along_axis = if edge.upright() { dx.abs() > dy.abs() } else { dy.abs() > dx.abs() };
+                        if toward > SWIPE_START && along_axis {
+                            let (place, start) = (*place, (*px, *py));
+                            let id = self.st.toast.as_ref().map_or(0, |t| t.note.id);
+                            self.hide_tip();
+                            self.squeeze(n, Slot::Bar(Island::Pill), false);
+                            self.feel(n, Slot::Bar(Island::Pill), place, None);
+                            self.shown.toast_swipe = swipe_offset(edge, toward);
+                            self.grab = Grab::ToastSwipe { id, start, toward };
+                            self.dirty |= topic::VIEW;
+                        } else if far > ISLAND_DRAG && !along_axis && self.can_drag(n, Island::Pill) {
+                            let (place, from) = (*place, along((*px, *py)));
+                            self.squeeze(n, Slot::Bar(Island::Pill), false);
+                            self.feel(n, Slot::Bar(Island::Pill), place, None);
+                            self.take_island(n, Island::Pill, from, at);
+                        }
+                    }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && self.can_drag(n, *i) => {
                         let (i, place, from) = (*i, *place, along((*px, *py)));
                         self.squeeze(n, Slot::Bar(i), false);
@@ -289,6 +339,23 @@ impl App {
                 }
             }
             Grab::Island(i, grip) => self.drag_island(n, *i, at - grip),
+            Grab::ToastSwipe { id, start, .. } => {
+                let id = *id;
+                let edge = self.st.cfg.bar.edge;
+                let toward = swipe_toward(edge, x - start.0, y - start.1);
+                if toward >= SWIPE_FLICK {
+                    win::capture(None);
+                    self.grab = Grab::None;
+                    self.shown.toast_swipe = (0.0, 0.0);
+                    self.dismiss(id);
+                } else {
+                    self.shown.toast_swipe = swipe_offset(edge, toward);
+                    if let Grab::ToastSwipe { toward: cur, .. } = &mut self.grab {
+                        *cur = toward;
+                    }
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Grab::Window | Grab::Beside => {}
             Grab::Tray => self.drag_tray(),
             Grab::Sheet(from, was) => {
@@ -862,6 +929,14 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::ToastSwipe { id, toward, .. } => {
+                self.shown.toast_swipe = (0.0, 0.0);
+                if toward >= SWIPE_DISMISS {
+                    self.dismiss(id);
+                } else {
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Grab::Window => self.drop_window(),
             Grab::Tray => self.drop_tray(false),
             _ => {}
@@ -897,6 +972,10 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::ToastSwipe { .. } => {
+                self.shown.toast_swipe = (0.0, 0.0);
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -2507,5 +2586,17 @@ mod tests {
         assert!(pointer_moved(&mut origin, (505, 300)));
         assert_eq!(origin, None);
         assert!(pointer_moved(&mut origin, (500, 300)));
+    }
+    #[test]
+    fn toast_swipe_direction_follows_all_four_edges() {
+        use smooth_core::config::Edge;
+        assert_eq!(swipe_toward(Edge::Bottom, 0.0, 24.0), 24.0);
+        assert_eq!(swipe_toward(Edge::Bottom, 0.0, -12.0), -12.0);
+        assert_eq!(swipe_toward(Edge::Top, 0.0, -24.0), 24.0);
+        assert_eq!(swipe_toward(Edge::Top, 0.0, 12.0), -12.0);
+        assert_eq!(swipe_toward(Edge::Left, -24.0, 0.0), 24.0);
+        assert_eq!(swipe_toward(Edge::Left, 12.0, 0.0), -12.0);
+        assert_eq!(swipe_toward(Edge::Right, 24.0, 0.0), 24.0);
+        assert_eq!(swipe_toward(Edge::Right, -12.0, 0.0), -12.0);
     }
 }

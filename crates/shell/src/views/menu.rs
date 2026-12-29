@@ -335,6 +335,19 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             }
             rows
         }
+        Menu::NoteSelect(note_id, input_id) => {
+            let Some(note) = st.note(*note_id) else { return vec![] };
+            let Some(inp) = note.inputs.iter().find(|inp| inp.id == *input_id) else { return vec![] };
+            let smooth_core::toast::InputKind::Selection { options, .. } = &inp.kind else { return vec![] };
+            let current = st.note_selection(note, input_id);
+            options
+                .iter()
+                .map(|o| {
+                    let glyph = if current == Some(o.id.as_str()) { g::CHECK } else { NONE };
+                    i(glyph, &o.content, Act::NotePick(*note_id, input_id.clone(), o.id.clone()))
+                })
+                .collect()
+        }
         Menu::Sender(id, flash) => {
             let mut v = vec![i(if st.cfg.alerts.muted.contains(id) { g::CHECK } else { g::MUTE }, &tr("Keep {} quiet").replace("{}", &st.app_name(id)), Act::Hush(id.clone(), false))];
             if *flash {
