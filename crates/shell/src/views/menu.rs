@@ -357,8 +357,14 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                         v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())));
                     }
                 }
-                StashKind::Text(_) if x.color().is_some() => v.extend(x.color().into_iter().flat_map(|c| [c.css_rgb(), c.css_hsl()]).map(|t| i(g::COPY, &t, Act::Copy(t.clone())))),
-                StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
+                StashKind::Text(_) => {
+                    if let Some(c) = x.color() {
+                        v.extend([c.css_rgb(), c.css_hsl()].into_iter().map(|t| i(g::COPY, &t, Act::Copy(t.clone()))));
+                    } else if let Some(l) = x.link() {
+                        v.push(i(g::GLOBE, tr("Open link"), Act::Url(l.into())));
+                    }
+                    v.push(i(g::CODE, tr("Transform"), Act::Open(What::Menu(Menu::StashTransform(*id)))));
+                }
                 StashKind::Image(p) => {
                     v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(p.clone()))]);
                     if st.reads == Some(true) {
@@ -371,6 +377,24 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 v.push(None);
             }
             v.push(bad(g::DELETE, tr("Delete"), Act::StashDelete(*id)));
+            v
+        }
+        Menu::StashTransform(id) => {
+            use smooth_core::clip_fix::Transform;
+            let mut v = Vec::new();
+            for (gi, group) in Transform::GROUPS.iter().enumerate() {
+                if gi > 0 {
+                    v.push(None);
+                }
+                let glyph = match gi {
+                    0 => g::CODE,
+                    1 => g::LINK,
+                    _ => g::TEXT,
+                };
+                for &t in *group {
+                    v.push(i(glyph, t.label(), Act::StashTransform(*id, t)));
+                }
+            }
             v
         }
     }

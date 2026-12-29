@@ -59,6 +59,7 @@ pub fn draw(ui: &mut Ui) {
     let space = (!st.peek && st.draft(Field::Clips).is_empty()).then(|| (tr("Space"), tr("Enlarge")));
     for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy"))].into_iter().chain(space).chain([
         ("Ctrl + P", tr("Keep")),
+        ("Ctrl + T", tr("Transform")),
         ("Del", tr("Delete")),
         ("Esc", if st.peek { tr("Back") } else { tr("Close") }),
     ]) {
@@ -298,6 +299,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         StashKind::Text(_) => {
             more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into()))));
             more.extend(i.link().filter(|_| !st.peek).map(|_| (g::QR, tr("QR code"), Act::Peek)));
+            more.push((g::CODE, tr("Transform"), Act::Open(What::Menu(Menu::StashTransform(i.id)))));
         }
         StashKind::Code { .. } => {}
     }

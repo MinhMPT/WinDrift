@@ -117,6 +117,7 @@ pub enum Menu {
     /// How much of the limits is on the bar.
     Limits,
     Stash(u64),
+    StashTransform(u64),
     /// Whoever sent a notification, or only flashed.
     Sender(String, bool),
     /// A program that may have nothing but its icon in the notification area.
@@ -310,6 +311,7 @@ pub enum Act {
     StashCopy(u64),
     StashPin(u64),
     StashDelete(u64),
+    StashTransform(u64, smooth_core::clip_fix::Transform),
     StashClear,
     /// Copy the words in a picture.
     Words(String),
