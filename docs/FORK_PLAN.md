@@ -12,7 +12,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 | Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
 | Tag upstream tham chiếu | `v0.7.1` (commit `0b93af7`) — thư mục `..\smooth` (**strictly read-only**) |
 | Bản WinDrift cũ tham chiếu | `v0.6.2` (commit `eb0a292`) — thư mục `.\previous` (**strictly read-only**, chỉ để đối chiếu UX/logic/config) |
-| Phiên bản WinDrift hiện tại | `0.7.0` (nhánh `main`, commit `f0d260f`) |
+| Phiên bản WinDrift hiện tại | `0.7.0` (nhánh `main`, tag `v0.7.0` — gồm bản vá `2663e84`) |
 
 > **Quy tắc bắt buộc:** Cả `D:\Programing\Rust\smooth` và `D:\Programing\Rust\WinDrift\previous` đều là **read-only** đối với agent — tuyệt đối không chỉnh sửa.
 
@@ -28,6 +28,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 6. **Phase 5 (`f82350b`)**: Theo dõi tải xuống trình duyệt thời gian thực (`downloads.rs`, vòng tiến độ trên Pill, panel `What::Downloads`, tab Home `Tab::Downloads`) kèm bảo vệ `starts_something()` của Smooth `0.7.1`.
 7. **Phase 6 (`a7d34a5`)**: Nâng cấp thông báo: parser `<input>`/`<action>`/`scenario`/`silent`, `Cmd::Invoke` (`INotificationActivationCallback`), `What::NoteReply(u32)` panel trả lời nổi (giữ nguyên corner card `What::Note` của Smooth `0.7.1`), `Menu::NoteSelect`, nút hành động gọn trên Pill, ghim `incomingCall`/`alarm`/`reminder`, `alerts.only_windrift` (`IQuietHoursSettings` + `quiet.txt`), `alerts.sound` (`windows_silenced()`), vuốt tắt 4 cạnh (`Grab::ToastSwipe`), giữ nguyên bản vá polling `e5fe98a` và click Electron `ffea01f`.
 8. **Phase 7 (`f0d260f`)**: Home polish (`Tab::Notes` đầu tiên, `Act::MediaDismiss`, lịch 3 cấp), `crates/core/src/start_cat.rs` (`AppsAs::Category`), `search.start_pins_expanded`, 5 tab lọc Search (`Tab`), mở rộng `PAGES`, `quick_local`, `Lock dock layout` gắn `bar.locked`, `PreviewOrder`, menu chuột phải `StatusBattery` / `StatusNetwork` / `StatusClock`, cập nhật `CHANGELOG.md` / `README.md`.
+9. **Bản vá `v0.7.0` (`2663e84`)**: Sửa lỗi **Show Desktop** làm dock kẹt hiện không tự ẩn (`AllowSetForegroundWindow(ASFW_ANY)`, bỏ qua `HSHELL_FLASH` giả trong cửa sổ 800ms, hẹn `Tick::Look` 400ms, luôn xóa `attention` cho cả `h` và `front`), sửa lỗi **Virtual Desktop** đảo thứ tự danh sách app (thứ tự riêng theo GUID desktop, đồng bộ vị trí pin toàn cục qua `sync_pins`, giữ `win_order`/`opened`/`known_owner` bằng `wins::exists`, luôn bật `desks::watch` và đọc đồng bộ `desks::current()`), và bổ sung `gh release edit` vào `.github/workflows/release.yml` để cập nhật cả release notes khi đẩy lại tag.
 
 ---
 
@@ -146,6 +147,15 @@ Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà s
    - `media::Cmd::Pause` rõ ràng khi bấm `×` thẻ nhạc; `App::chime` với `SOUND_COOLDOWN`; `NonRudeHWND` trên overlay; `restore_windows_banners()` đủ ở `guard.rs`, `install.rs`, `main.rs`.
 7. **Tương thích `config.toml` cũ (`v0.6.2`)**:
    - Giữ migration `general.size`, `bar.pill_mode` (`AtRest::Icon`), `bar.pill_media`, `bar.hover_speed`, `search.apps_view`, `bar.locked` chỉ khóa island (vẫn kéo thả được icon app), kèm test `loads_v062_config_without_losing_settings`.
+8. **Show Desktop Auto-Hide & Thứ tự App theo Virtual Desktop**:
+   - `crates/platform/src/taskbar.rs::toggle_desktop()`: gọi `AllowSetForegroundWindow(ASFW_ANY)` trước khi gửi `SHOW_DESKTOP`.
+   - `crates/shell/src/acts.rs::show_desktop()`: cập nhật `desktop_at = Some(Instant::now())` và hẹn `Tick::Look` (400ms) nếu `self.revealed.is_some()`.
+   - `crates/shell/src/app.rs`: dùng `should_record_flash(...)` (cooldown 800ms sau `show_desktop`, bỏ qua cửa sổ đang active/foreground), luôn xóa cả `h` và `front` khỏi `st.attention` trong `activated()`, giữ unit test `flash_is_ignored_for_active_window_and_during_show_desktop`.
+   - `crates/platform/src/desks.rs`: giữ `Desks::active_id(&self)` và `desks::current()`.
+   - `crates/core/src/tasks.rs`: giữ `arrange_keeping(...)`, `sync_pins(...)`, và 2 unit test tương ứng (`sync_pins_reorders_pins_without_moving_unpinned_apps`, `arrange_keeping_retains_transiently_hidden_unpinned_apps`).
+   - `crates/shell/src/state.rs`: giữ `desk_orders`, `active_desk`, `known_owner`.
+   - `crates/shell/src/app.rs`: giữ `desks::watch` luôn bật trong `demand()`, dọn GUID đã đóng và hẹn `Tick::Windows` trong `Msg::Desks`, đọc đồng bộ `desks::current()` + hoán đổi `st.order` theo GUID desktop + giữ `win_order`/`opened`/`known_owner` bằng `wins::exists` + gọi `sync_pins` trước `arrange_keeping` trong `windows()`.
+   - `.github/workflows/release.yml`: giữ `gh release edit "$TAG" --title "WinDrift ${TAG#v}" --notes-file out/notes.md` bên cạnh `gh release upload ... --clobber` trong nhánh release đã tồn tại.
 
 ---
 
