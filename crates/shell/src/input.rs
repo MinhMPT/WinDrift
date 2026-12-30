@@ -104,6 +104,7 @@ enum Goal {
     /// On the bar, behind this app or first of all.
     Pin(Option<String>),
     Open(String),
+    Music,
     Bin,
 }
 
@@ -227,7 +228,6 @@ impl App {
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
-                self.point_clip();
             }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } => {
                 if (x - px).hypot(y - py) > TAKE_DRAG {
@@ -883,6 +883,11 @@ impl App {
                         if let Act::Result(i) = spot.act {
                             self.st.selected = i;
                             self.dirty |= topic::SEARCH;
+                        } else if let Act::ClipSelect(id) = spot.act {
+                            if let Some(i) = self.st.clips.iter().position(|c| *c == id) {
+                                self.st.selected = i;
+                                self.dirty |= topic::VIEW;
+                            }
                         }
                         let act = match (&spot.alt, slot) {
                             (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
@@ -1023,6 +1028,13 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::LocalVolume => {
+                self.st.local_volume = v;
+                self.st.local_muted = false;
+                self.local_player.set_volume(v);
+                self.local_player.set_muted(false);
+                self.dirty |= topic::MEDIA | topic::SOUND;
+            }
             Slide::Distance => self.set(|c| c.bar.distance = (Bar::DISTANCE_MAX * v).round()),
             // The slider itself would be another one in the middle of being dragged.
             Slide::Size => {
@@ -1041,7 +1053,18 @@ impl App {
         match (s, &self.st.track) {
             // A song is moved once, when the finger lifts.
             (Slide::Seek, Some(t)) => {
-                let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+                if self.st.is_local_media() {
+                    self.local_player.seek(t.position);
+                } else {
+                    let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+                }
+            }
+            (Slide::LocalVolume, _) => {
+                let v = self.st.local_volume;
+                self.set(move |c| {
+                    c.home.player_volume = v;
+                    c.home.player_muted = false;
+                });
             }
             // And so are the windows that end above the bar.
             (Slide::Distance | Slide::Size, _) => self.later(Tick::Settled, 300),
@@ -1255,7 +1278,6 @@ impl App {
             self.drag_pin(n, x, y);
         } else {
             self.point(n, Some((x, y)));
-            self.point_clip();
         }
     }
     /// The wheel over an app of the bar.
@@ -2308,9 +2330,10 @@ impl App {
                 drop::hint(self.goal(n, x, y, load).map(|g| match g {
                     Goal::Bin => Hint { does: Does::Move, text: tr("Recycle Bin").into() },
                     Goal::Pin(_) => Hint { does: Does::Link, text: tr("Pin to the bar").into() },
+                    Goal::Music => Hint { does: Does::Copy, text: tr("Play music").into() },
                     Goal::Open(id) => Hint { does: Does::Copy, text: tr("Open with {}").replace("{}", &self.st.app_name(&id)) },
                 }));
-                let on_pill = load != Load::Other && matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
+                let on_pill = load != Load::Other && load != Load::Audio && matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
                 if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
@@ -2328,10 +2351,16 @@ impl App {
     }
     fn goal(&self, n: usize, x: f32, y: f32, load: Load) -> Option<Goal> {
         let (slot, place) = self.screens[n].hit(&self.st, x, y)?;
-        let files = matches!(load, Load::Files | Load::Programs);
+        let files = matches!(load, Load::Files | Load::Audio | Load::Programs);
         let on = place.and_then(|p| self.screens[n].spot(slot, p)).map(|s| &s.0.act);
         if files && matches!(on, Some(Act::Url(to)) if to == crate::views::bar::BIN) {
             return Some(Goal::Bin);
+        }
+        if load == Load::Audio {
+            let on_music = slot == Slot::Bar(Island::Pill) || matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Home | What::Player));
+            if on_music {
+                return Some(Goal::Music);
+            }
         }
         if load == Load::Programs && slot == Slot::Bar(Island::Apps) {
             let s = self.screens[n].surface(slot)?;
@@ -2361,6 +2390,10 @@ impl App {
         self.dragged(h, load, None);
         match goal.filter(|_| !files.is_empty()) {
             Some(Goal::Bin) => return self.recycle(files),
+            Some(Goal::Music) => {
+                self.open_local_music(files);
+                return self.later(Tick::Unhover, 350);
+            }
             Some(Goal::Open(id)) => return self.open_files(id, files),
             Some(Goal::Pin(after)) => {
                 let link = self.link.clone();

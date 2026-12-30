@@ -8,7 +8,7 @@ use smooth_core::i18n::{capital, pair, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
 
-const W: f32 = 456.0;
+pub(super) const W: f32 = 456.0;
 const PAD: f32 = 18.0;
 /// The list under the tabs, with three notifications in it, and with six.
 const LIST: f32 = 186.0;
@@ -139,6 +139,10 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(12.0);
     let set = head.cut_right(36.0);
     ui.icon_button(set.center(34.0, 34.0), g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General)));
+    if st.cfg.home.media {
+        let music = head.cut_right(36.0);
+        ui.icon_button(music.center(34.0, 34.0), g::MUSIC, tr("Play local music…"), Act::OpenMusic).tip = Some(tr("Play local music…").into());
+    }
     if let Some(r) = st.update.newer() {
         let b = head.cut_right(36.0).center(30.0, 30.0);
         ui.chosen(b, 15.0, 0.18);
@@ -295,6 +299,10 @@ fn media(ui: &mut Ui, r: Rect) {
     let cover = a.cut_left(92.0);
     match &st.cover {
         Some(k) => ui.p.image(&k.1, cover, 13.0, 1.0),
+        None if t.app == smooth_core::player::LOCAL_PLAYER_APP => {
+            ui.plate(cover, 13.0, c.track);
+            ui.p.icon(g::MUSIC, cover, 36.0, tint);
+        }
         None => {
             ui.plate(cover, 13.0, c.track);
             ui.picture(&IconRef::App(t.app.clone()), cover.center(44.0, 44.0));
@@ -308,6 +316,8 @@ fn media(ui: &mut Ui, r: Rect) {
     let mut top = a.cut_top(40.0);
     let close_b = top.cut_right(30.0);
     ui.icon_button(rect(close_b.x, close_b.y - 3.0, 28.0, 28.0), g::CLOSE, tr("Hide player"), Act::MediaDismiss);
+    let open_b = top.cut_right(30.0);
+    ui.icon_button(rect(open_b.x, open_b.y - 3.0, 28.0, 28.0), g::FOLDER, tr("Play local music…"), Act::OpenMusic).tip = Some(tr("Play local music…").into());
     if t.sources > 1 {
         use smooth_platform::media::Cmd;
         // With a dot for each, one goes straight to the right one. A long row of them says nothing.
@@ -378,6 +388,26 @@ fn media(ui: &mut Ui, r: Rect) {
 /// The volume of the program that plays, not of the computer.
 fn loudness(ui: &mut Ui, mut r: Rect, source: &str) {
     let (st, c) = (ui.st, ui.c);
+    if source == smooth_core::player::LOCAL_PLAYER_APP {
+        let name = tr("Local player");
+        let v = if st.local_muted { 0.0 } else { st.local_volume.clamp(0.0, 1.0) };
+        let icon = ui.icon_button(
+            r.cut_left(28.0).center(28.0, 28.0),
+            if st.local_muted { g::MUTE } else { super::bar::loud(v) },
+            &format!("{} {name}", if st.local_muted { tr("Unmute") } else { tr("Mute") }),
+            Act::LocalMute,
+        );
+        icon.role = Role::Toggle(st.local_muted);
+        let line = rect(r.x + 4.0, r.y, r.w - 10.0, r.h);
+        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+        ui.p.fill(bar, 2.0, c.track);
+        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, c.dim);
+        ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, c.text);
+        let spot = ui.spot(line, &pair(tr("Volume"), name), 0.0, Act::Slide(Slide::LocalVolume));
+        (spot.role, spot.glow, spot.value) = (Role::Slider, None, v);
+        spot.tip = Some(format!("{name}{}{}", smooth_core::i18n::comma(), super::bar::percent(v)));
+        return;
+    }
     let app = st.apps.iter().find(|a| a.id.eq_ignore_ascii_case(source));
     let windows = st.wins.iter().flat_map(|w| [w.aumid.as_str(), st.owner.get(&w.hwnd).map_or("", String::as_str)].map(|id| (id, w.exe.as_str())));
     let programs = windows.chain(app.map(|a| (a.id.as_str(), a.target.as_str())));
@@ -516,7 +546,8 @@ pub fn body(ui: &mut Ui) {
             }
         }
         Tab::Stash => {
-            for i in &st.stash.items {
+            let visible = st.stash.find("", smooth_core::stash::Sort::All);
+            for i in visible.iter().filter_map(|id| st.stash.get(*id)) {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
                 let title = super::clips::title(i);
@@ -527,12 +558,25 @@ pub fn body(ui: &mut Ui) {
                 r.cut_left(6.0);
                 super::clips::tile(ui, i, r.cut_left(34.0).center(34.0, 34.0), 9.0);
                 r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Delete"), Act::StashDelete(i.id));
+                let arrows = r.cut_right(22.0);
+                let up_r = rect(arrows.x, arrows.y + 3.0, 22.0, 20.0);
+                let dn_r = rect(arrows.x, arrows.y + 23.0, 22.0, 20.0);
+                if st.stash.can_move(i.id, -1, &visible) {
+                    ui.icon_button(up_r, g::UP, tr("Move up"), Act::StashMove(i.id, -1)).tip = Some(tr("Move up").into());
+                } else {
+                    ui.p.icon(g::UP, up_r, 10.0, c.faint.alpha(0.35));
+                }
+                if st.stash.can_move(i.id, 1, &visible) {
+                    ui.icon_button(dn_r, g::DOWN, tr("Move down"), Act::StashMove(i.id, 1)).tip = Some(tr("Move down").into());
+                } else {
+                    ui.p.icon(g::DOWN, dn_r, 10.0, c.faint.alpha(0.35));
+                }
+                ui.icon_button(r.cut_right(28.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::StashDelete(i.id));
                 if i.pinned {
                     ui.p.icon(g::PIN, r.cut_right(20.0), 12.0, c.accent);
                 }
-                ui.right(&ago(st, i.at), r.cut_right(58.0), 11.5, 400, c.faint);
-                r.cut_right(8.0);
+                ui.right(&ago(st, i.at), r.cut_right(54.0), 11.5, 400, c.faint);
+                r.cut_right(6.0);
                 if sub.is_empty() {
                     ui.p.verbatim(|| ui.text(&title, r, 13.0, 400, c.text));
                 } else {

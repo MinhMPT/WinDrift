@@ -229,6 +229,7 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Seek,
+    LocalVolume,
     Tint,
     Shadows,
     Corners,
@@ -349,6 +350,10 @@ pub enum Act {
     ElevateKeys,
     /// Copy it and put it where the user was writing.
     Paste(u64),
+    /// Select a clip on first click, paste it on second click when already selected.
+    ClipSelect(u64),
+    /// Move a clip up (`-1`) or down (`+1`) within its pinned/unpinned section.
+    StashMove(u64, i8),
     StashCopy(u64),
     StashPin(u64),
     StashDelete(u64),
@@ -378,6 +383,10 @@ pub enum Act {
     DownloadsClear,
     CopyCode,
     MediaDismiss,
+    /// Open file dialog to pick local audio files for the built-in mini player.
+    OpenMusic,
+    /// Toggle mute for the built-in local mini player.
+    LocalMute,
     Day(Date),
     CalLevel(CalLevel),
     CalPick(Date),
@@ -720,6 +729,13 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    /// Latest track reported by Windows SMTC (preserved while local player is active).
+    pub smtc_track: Option<os::media::Track>,
+    /// Latest track reported by the built-in local mini music player.
+    pub local_track: Option<os::media::Track>,
+    pub local_active: bool,
+    pub local_volume: f32,
+    pub local_muted: bool,
     /// Since when it has been silent.
     pub silent: Option<Instant>,
     pub players: Vec<os::media::Player>,
@@ -928,6 +944,8 @@ impl State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
         let month = cfg.home.calendar_expanded;
+        let local_volume = cfg.home.player_volume;
+        let local_muted = cfg.home.player_muted;
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
             cfg,
@@ -968,6 +986,11 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            smtc_track: None,
+            local_track: None,
+            local_active: false,
+            local_volume,
+            local_muted,
             silent: None,
             players: vec![],
             cover: None,
@@ -1397,6 +1420,10 @@ impl State {
     /// The music, if the pill is to show it.
     pub fn music(&self) -> Option<&os::media::Track> {
         self.track.as_ref().filter(|t| self.heard(t) && !self.is_media_dismissed(t))
+    }
+    /// Whether the currently displayed track belongs to the built-in local mini music player.
+    pub fn is_local_media(&self) -> bool {
+        self.local_active && self.track.as_ref().is_some_and(|t| t.app == smooth_core::player::LOCAL_PLAYER_APP)
     }
     pub fn is_media_dismissed(&self, t: &os::media::Track) -> bool {
         self.media_dismissed.as_ref().is_some_and(|d| d.app == t.app && d.title == t.title && d.artist == t.artist)

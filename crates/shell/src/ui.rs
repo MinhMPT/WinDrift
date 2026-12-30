@@ -102,6 +102,7 @@ pub mod g {
     pub const EDIT: char = '\u{E70F}';
     pub const QR: char = '\u{ED14}';
     pub const KEY: char = '\u{E8D7}';
+    pub const MUSIC: char = '\u{E8D6}';
     pub const STOP: char = '\u{E71A}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const SAVER: [char; 11] = ['\u{E863}', '\u{E864}', '\u{E865}', '\u{E866}', '\u{E867}', '\u{E868}', '\u{E869}', '\u{E86A}', '\u{E86B}', '\u{EA94}', '\u{EA95}'];

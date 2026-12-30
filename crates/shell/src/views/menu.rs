@@ -188,6 +188,7 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::ISLANDS, tr("What is on the bar"), Act::Open(What::Settings(Page::Islands))),
+                i(g::MUSIC, tr("Play local music…"), Act::OpenMusic),
                 i(if st.cfg.bar.locked { g::CHECK } else { g::LOCK }, tr("Lock dock layout"), Act::Set(std::rc::Rc::new(|c| c.bar.locked ^= true))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url(smooth_platform::util::system("taskmgr.exe"))),
@@ -397,8 +398,18 @@ fn items(st: &State, ctx: Ctx, m: &Menu) -> Vec<Option<Item>> {
                 i(g::PASTE, tr("Paste"), Act::Paste(*id)),
                 i(g::COPY, tr("Copy"), Act::StashCopy(*id)),
                 i(if x.pinned { g::UNPIN } else { g::PIN }, if x.pinned { tr("Unpin") } else { tr("Keep") }, Act::StashPin(*id)),
-                None,
             ];
+            let visible = if st.clips.contains(id) { st.clips.clone() } else { st.stash.find("", smooth_core::stash::Sort::All) };
+            if st.clips.contains(id) {
+                v.push(i(g::SEE, tr("Enlarge"), Act::Peek));
+            }
+            if st.stash.can_move(*id, -1, &visible) {
+                v.push(i(g::UP, tr("Move up"), Act::StashMove(*id, -1)));
+            }
+            if st.stash.can_move(*id, 1, &visible) {
+                v.push(i(g::DOWN, tr("Move down"), Act::StashMove(*id, 1)));
+            }
+            v.push(None);
             match &x.kind {
                 StashKind::Files(f) => {
                     if let Some(f) = f.first() {

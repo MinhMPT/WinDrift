@@ -5,7 +5,6 @@ use crate::icons::BIG;
 use crate::jobs::Copied;
 use crate::overlay::Slot;
 use crate::state::*;
-use crate::surface::Place;
 use crate::take::{self, Load};
 use crate::ui::Ui;
 use crate::views::{clips, topic};
@@ -213,16 +212,23 @@ impl App {
         self.reveal = true;
         self.dirty |= topic::VIEW;
     }
-    /// The pointer has moved: what it is on is selected.
-    pub fn point_clip(&mut self) {
-        if self.panel() != Some(&What::Clips) || self.shown.menu.is_some() {
-            return;
-        }
-        let Some((h, slot, Some(place @ Place::Body(_)))) = self.hover else { return };
-        let Some(Act::Paste(id)) = self.screens.iter().find(|s| s.input == h).and_then(|s| s.spot(slot, place)).map(|(s, _)| s.act.clone()) else { return };
-        if let Some(i) = self.st.clips.iter().position(|c| *c == id).filter(|i| *i != self.st.selected) {
+    /// Select a clip on the first click, and paste it on the second click when it is already selected.
+    pub fn select_or_paste_clip(&mut self, id: u64) {
+        if self.st.clips.get(self.st.selected) == Some(&id) {
+            self.paste(id);
+        } else if let Some(i) = self.st.clips.iter().position(|c| *c == id) {
             self.st.selected = i;
             self.dirty |= topic::VIEW;
+        }
+    }
+    /// Move a clip up (`delta < 0`) or down (`delta > 0`) within its pinned/unpinned group.
+    pub fn move_clip(&mut self, id: u64, delta: i8) {
+        let visible = if self.panel() == Some(&What::Clips) { self.st.clips.clone() } else { self.st.stash.find("", Sort::All) };
+        if self.st.stash.move_item(id, delta, &visible) {
+            self.list_clips();
+            self.unsaved.stash = true;
+            self.after(Tick::Save, 500);
+            self.dirty |= topic::LISTS | topic::VIEW;
         }
     }
     /// The keyboard in the list; `false` when the key means nothing there.
@@ -235,6 +241,21 @@ impl App {
         let row = if grid { clips::COLS } else { 1 };
         let last = n.saturating_sub(1);
         let on = self.st.clips.get(at).copied();
+        if win::held(VK_MENU) && !ctrl {
+            if let Some(id) = on {
+                match k {
+                    VK_UP => {
+                        self.move_clip(id, -1);
+                        return true;
+                    }
+                    VK_DOWN => {
+                        self.move_clip(id, 1);
+                        return true;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let to = match self.ahead(k) {
             VK_UP if at >= row => at - row,
             // The last row may be a short one.
@@ -300,7 +321,8 @@ impl App {
             StashKind::Image(p) => vault::read(p).ok().map(clipboard::Clip::Png),
         };
         match clip {
-            Some(c) => clipboard::write(self.link_host(), &c),
+            // Re-using an existing item marks it transient so Windows Win+V does not insert a duplicate copy.
+            Some(c) => clipboard::write_transient(self.link_host(), &c),
             None => {
                 self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
                 false
@@ -310,7 +332,6 @@ impl App {
     pub fn copy_item(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
         if self.put(&k) {
-            self.keep(k);
             self.close(true);
             self.say(tr("Copied"), "");
         }
@@ -323,7 +344,13 @@ impl App {
             Ok(out) if out == text => self.say(tr("No changes"), ""),
             Ok(out) => {
                 let kind = StashKind::Text(out);
-                self.put(&kind);
+                let _ = clipboard::write(
+                    self.link_host(),
+                    &clipboard::Clip::Text(match &kind {
+                        StashKind::Text(t) => t.clone(),
+                        _ => unreachable!(),
+                    }),
+                );
                 self.keep(kind);
                 self.st.selected = 0;
                 self.dirty |= topic::VIEW;
@@ -354,9 +381,8 @@ impl App {
         if blocked || self.run.hands_off {
             return self.copy_item(id);
         }
-        // Moving up is for when nobody is looking any more.
+        // Moving up is for when nobody is looking any more. Preserve item order (do not call `keep`).
         self.close(false);
-        self.keep(k.clone());
         self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }

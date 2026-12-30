@@ -1084,3 +1084,6 @@ View: = Hiển thị:
 Folders = Thư mục
 Commands = Lệnh
 Open windows = Cửa sổ đang mở
+Play local music… = Phát nhạc cục bộ…
+Play music = Phát nhạc
+Local player = Trình phát cục bộ

@@ -2,6 +2,29 @@
 
 What is under a version here becomes the text of its release, and what the program shows before it updates.
 
+## 0.7.1
+
+### New
+
+- **Built-in Local Mini Music Player (Zero External Crates)**:
+  - Play local audio files (MP3, WAV, FLAC, M4A, AAC, WMA, OGG, Opus, ALAC, AIFF) directly inside WinDrift using lazily-loaded Windows Media Foundation (`mfplat.dll` / `mfreadwrite.dll` via `LoadLibraryExW`) and event-driven WASAPI shared mode (`IAudioClient` + `AUDCLNT_STREAMFLAGS_EVENTCALLBACK`).
+  - Zero threads, zero Media Foundation DLLs loaded, and zero audio handles when idle; automatically releases audio/MF handles after 20 seconds paused while keeping playback position in RAM for seamless resume.
+  - 8 ms linear soft fade ramp on play/resume, pause, seek, mute, and volume transitions to prevent audible clicks/pops, plus automatic recovery if the default output device changes.
+  - Open files or folders via the Home header music button, the media card folder button, the dock right-click menu (`Play local music…`), or drag-and-drop directly onto the Pill or Home/Player panel.
+  - Reuses the existing Home media card, standalone mini-player, Pill wave visualizer, seek slider, Prev/Next queue navigation, and on-demand metadata + bounded `<= 128×128` cover art via Windows Shell properties.
+  - Persists only volume/mute state in `config.toml` (`home.player_volume`, `home.player_muted`); zero disk writes during playback or seeking.
+
+### Changed
+
+- **Compact Clipboard Menu (`What::Clips`) & Manual Reordering**:
+  - Narrowed the Clipboard menu to match the Home panel width (`456px`) with a clean single-column list (3-column `Pictures` grid) and a compact 2-row header; press `Space` or click `Enlarge` for the full preview/QR/OCR/Transform panel.
+  - Hovering items only shows a subtle Alt+Tab-style highlight without moving selection.
+  - Clicking an unselected item moves selection to it; clicking the already-selected item pastes it to the previous window.
+  - Pasting or copying an existing clipboard entry preserves item order instead of moving it to the top (also reducing unnecessary `stash.json` writes).
+  - Added vertical up/down reorder arrows on every item in both the Clipboard menu and Home → Stash (plus `Move up` / `Move down` in the context menu and `Alt+↑` / `Alt+↓`), keeping pinned (`Kept`) and unpinned (`Recent`) sections strictly separated.
+- **Keep Windows Win+V Clipboard History Clean**:
+  - Reusing existing clipboard items from WinDrift now writes them via `clipboard::write_transient` with `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`, and `CanUploadToCloudClipboard = 0`, so apps paste normally via `Ctrl+V` without inserting duplicate entries into Windows' default Win+V history.
+
 ## 0.7.0
 
 > **A major milestone release.** WinDrift 0.7.0 is a full overhaul built directly on upstream **Smooth v0.7.1** (`0b93af7`), combining every Smooth 0.7.0 and 0.7.1 advancement with WinDrift's signature Windows 11 experience, productivity tools, and system-level polish.

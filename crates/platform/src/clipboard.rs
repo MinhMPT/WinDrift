@@ -242,8 +242,17 @@ fn put(format: u32, data: &[u8]) -> bool {
         }
     }
 }
+/// Formats attached to secret or transient writes so Windows Clipboard History (Win+V)
+/// and cloud clipboard do not duplicate or store the payload.
+pub const TRANSIENT_FORMATS: [PCWSTR; 3] = [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")];
+
 pub fn write(owner: isize, c: &Clip) -> bool {
     write_as(owner, c, false)
+}
+/// Write a clipboard item that target apps can paste normally via Ctrl+V, without adding
+/// a duplicate entry to Windows Clipboard History (Win+V) or cloud sync.
+pub fn write_transient(owner: isize, c: &Clip) -> bool {
+    write_as(owner, c, true)
 }
 /// The same for a login code or a password: it can be pasted, but Windows is asked not to keep it in its clipboard history
 /// or send it to other devices, and other programs that keep what is copied are asked to leave it out.
@@ -255,7 +264,7 @@ fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
         let Some(_open) = Open::new(owner) else { return false };
         let _ = EmptyClipboard();
         if secret {
-            for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+            for name in TRANSIENT_FORMATS {
                 // Better not copied than kept where nobody expects it.
                 if !put(RegisterClipboardFormatW(name), &0u32.to_le_bytes()) {
                     return false;
@@ -285,6 +294,11 @@ fn write_as(owner: isize, c: &Clip, secret: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transient_write_sets_all_history_exclusion_formats() {
+        let names: Vec<String> = TRANSIENT_FORMATS.iter().map(|p| unsafe { p.to_string().unwrap() }).collect();
+        assert_eq!(names, ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"]);
+    }
     #[test]
     fn pages_with_passwords_are_told_apart() {
         assert!(from_passwords(b"https://passwords.google.com/entry/1?x=2\0"));

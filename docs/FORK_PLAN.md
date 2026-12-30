@@ -1,6 +1,6 @@
 # Fork Plan & Upstream Tracking
 
-Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham chiếu cho **WinDrift**, kiến trúc sau đợt đại tu `0.7.0`, và **danh sách kiểm tra (TODO) đối chiếu từng chi tiết với bản cũ `previous/` (`v0.6.2`)** để đảm bảo toàn bộ thao tác, trải nghiệm và file cấu hình cũ tương thích 100%.
+Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham chiếu cho **WinDrift**, kiến trúc sau đợt đại tu `0.7.0`, và **danh sách kiểm tra (TODO) đối chiếu từng chi tiết với bản cũ `v0.6.2`** để đảm bảo toàn bộ thao tác, trải nghiệm và file cấu hình cũ tương thích 100%.
 
 ---
 
@@ -11,10 +11,10 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 | Repo chính thức (upstream) | `https://github.com/fursonek/smooth` |
 | Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
 | Tag upstream tham chiếu | `v0.7.1` (commit `0b93af7`) — thư mục `..\smooth` (**strictly read-only**) |
-| Bản WinDrift cũ tham chiếu | `v0.6.2` (commit `eb0a292`) — thư mục `.\previous` (**strictly read-only**, chỉ để đối chiếu UX/logic/config) |
-| Phiên bản WinDrift hiện tại | `0.7.0` (nhánh `main`, tag `v0.7.0` — gồm bản vá Show Desktop / Virtual Desktop `2663e84` và bản vá tối ưu phần cứng / SSD longevity) |
+| Mốc WinDrift cũ tham chiếu | `v0.6.2` (commit `eb0a292` trong lịch sử git) |
+| Phiên bản WinDrift hiện tại | `0.7.1` (nhánh `main`, tag `v0.7.1` — gồm trình phát nhạc Mini nội bộ, đại tu Menu Copy `456px` 1 cột & giữ sạch Win+V, trên nền bản vá Show Desktop / Virtual Desktop và tối ưu phần cứng / SSD longevity của `0.7.0`) |
 
-> **Quy tắc bắt buộc:** Cả `D:\Programing\Rust\smooth` và `D:\Programing\Rust\WinDrift\previous` đều là **read-only** đối với agent — tuyệt đối không chỉnh sửa.
+> **Quy tắc bắt buộc:** Thư mục `D:\Programing\Rust\smooth` là **read-only** đối với agent — tuyệt đối không chỉnh sửa.
 
 ---
 
@@ -35,6 +35,9 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
     - `crates/shell/src/app.rs`: Giãn chu kỳ lưu `screen.json` nền từ `60s` lên `300s` (5 phút), vẫn lưu đầy đủ khi thoát/tắt máy (`Ev::Ending` / `leave()`).
     - `crates/platform/src/gpu.rs`: Tách `should_query_celsius(...)` để không vô tình gọi `D3DKMTQueryAdapterInfo` đánh thức dGPU phụ đang ngủ khi `wanted` ở chế độ tự động.
     - `crates/platform/src/stats.rs`: Cache truy vấn dung lượng/nhãn ổ đĩa cố định `15s` (`DISK_TTL`, làm mới ngay nếu danh sách ký tự ổ thay đổi) để nhẹ hơn cho HDD phụ, trong khi vẫn giữ cập nhật `% hoạt động` thời gian thực.
+11. **Phát hành `v0.7.1` — Trình phát nhạc Mini nội bộ & Đại tu Menu Copy**:
+    - **Trình phát nhạc Mini nội bộ (Zero external crates)**: `crates/core/src/player.rs` (`Queue`, `ScrubGate`, lọc đuôi nhạc, duyệt thư mục 1 cấp), `crates/platform/src/player.rs` (nạp động lười `mfplat.dll`/`mfreadwrite.dll` qua `LoadLibraryExW`, WASAPI Shared event-driven `IAudioClient`, fade ramp 8 ms, tự giải phóng khi pause `20s`, phục hồi khi đổi thiết bị đầu ra, metadata & cover `≤128×128`), tích hợp nút mở trên bảng Home / thẻ Media / `Menu::Bar` và kéo-thả file/thư mục nhạc lên Pill hoặc Home/Player.
+    - **Đại tu Menu Copy (`What::Clips`) & Giữ sạch Win+V**: thu gọn bằng đúng bảng Home (`456px`) dạng 1 cột (lưới `Pictures` 3 cột), di chuột chỉ bóng mờ kiểu Alt+Tab (gỡ `point_clip()` ở cả hover và wheel), nhấp lần 1 chọn / nhấp lần 2 dán (`Act::ClipSelect`), giữ nguyên thứ tự theo lượt dùng (bỏ `keep()` trong `paste()`/`copy_item()`), thêm mũi tên lên/xuống trên từng mục (`Stash::move_item`, `Act::StashMove`, `Alt+↑`/`Alt+↓`, `Menu::Stash`), và ghi tạm qua `clipboard::write_transient` (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`, `CanUploadToCloudClipboard = 0`) để không chèn trùng vào lịch sử Win+V của Windows.
 
 ---
 
@@ -48,11 +51,11 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 
 ---
 
-## 4. Đối chiếu chi tiết với `previous/` (`v0.6.2`) & Danh sách TODO cần hoàn thiện
+## 4. Chi tiết hoàn thiện & Tương thích ngược `v0.6.2`
 
-Phần này ghi lại toàn bộ khác biệt về **tương thích `config.toml`**, **logic code**, **thao tác UX** và **tài liệu** giữa bản mới (`0.7.0` / `f0d260f`) và bản cũ (`previous` / `v0.6.2` / `eb0a292`).
+Phần này ghi lại toàn bộ chi tiết về **tương thích `config.toml`**, **logic code**, **thao tác UX** và **tài liệu** đã hoàn thiện từ mốc `v0.6.2` (commit `eb0a292`) lên bản `0.7.0`.
 
-### P0 — Tương thích ngược 100% file `config.toml` từ `v0.6.2` (`previous`) — **Hoàn thành (`5609440`)**
+### P0 — Tương thích ngược 100% file `config.toml` từ `v0.6.2` — **Hoàn thành (`5609440`)**
 
 - [x] **`bar.pill_mode` (`PillMode { Dynamic, Greeting, Icon }`) & `bar.pill_media` (`bool`)**:
   - Đã migrate tự động trong `crates/core/src/config.rs::load`: đọc `bar.pill_mode` → map sang `pill.at_rest` (khôi phục `AtRest::Icon` chỉ hiện icon WinDrift gradient), và đọc `bar.pill_media` → gán sang `pill.music` khi `[pill] music` chưa có.
@@ -116,7 +119,7 @@ Phần này ghi lại toàn bộ khác biệt về **tương thích `config.toml
 ### P7 — Tài liệu & Dọn dẹp — **Hoàn thành**
 
 - [x] Đồng bộ lại [README.md](file:///d:/Programing/Rust/WinDrift/README.md) (badges, bảng Tech Stack, Project Structure, Privacy table, cập nhật `en`/`vi`, bỏ các tham chiếu `Smooth`/`smooth.exe`/`%LOCALAPPDATA%\Smooth` cũ).
-- [x] Đã thêm `/previous/` vào `.gitignore` và kiểm tra cả `previous/` lẫn `..\smooth` nguyên vẹn (read-only).
+- [x] Đã hoàn tất đối chiếu từ mốc `v0.6.2` (không còn phụ thuộc thư mục tham chiếu cục bộ cũ) và kiểm tra `..\smooth` nguyên vẹn (read-only).
 
 ---
 
@@ -143,7 +146,7 @@ Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà s
    - `crates/platform/src/apps.rs` (`App.shortcut`) & `crates/shell/src/search.rs` (`start_place`): chuột phải *Open file location* mở trực tiếp file `.lnk`.
    - `crates/shell/src/overlay.rs`: gọi `s.page.turn(...)` ở cả nhánh `Some` và `None` để nút Start xoay 90° ngay cả khi surface vừa tạo.
    - `StartStyle::Win11`: lưới Category Cards 4 cột + DirectComposition `Modal` (`ModalSpec`, `Place::ModalChrome`/`ModalBody`/`ModalScrim`, `category_open`/`category_close`, UIA 3-bit); `ICON_SIZE = 34.0` (bằng Grid/Category) và `WIN11_COLS = 8` cho Pinned.
-   - Gộp nhóm Start Menu (`crates/platform/src/apps.rs`): khớp 100% `previous` — bỏ qua danh sách `SKIP` mặc định của Windows, chỉ gán `app.folder` khi thư mục con có `>= 2` file `.lnk` (matching `target` bỏ qua host dùng chung rồi mới tới `name`), và lưu `app.shortcut`.
+   - Gộp nhóm Start Menu (`crates/platform/src/apps.rs`): giữ chuẩn WinDrift `v0.6.2` — bỏ qua danh sách `SKIP` mặc định của Windows, chỉ gán `app.folder` khi thư mục con có `>= 2` file `.lnk` (matching `target` bỏ qua host dùng chung rồi mới tới `name`), và lưu `app.shortcut`.
    - Status island (`crates/shell/src/views/bar.rs`): thu gọn khoảng cách giữa Network / Battery / Sound / Clock / Date / Keyboard language (`side = 5.0` / `4.5`, outer gap `4.0`, symbol gap `6.0`); tùy chọn ẩn ngôn ngữ bàn phím đã có ở **Settings → Islands → Keyboard language → Never**.
    - Search menu: rộng bằng đúng Start menu (`rest(st, ctx).0`), cao hơn Start menu `48px` (clamped `ctx.h - 24.0` và neo vị trí khi `StartAt::Middle`), phân nhóm `SearchGroup`, Settings-first (exact match), `WinDrift Settings`, Jump Lists, `score_file` recency.
    - `crates/platform/src/util.rs`: `normalize_shell_target()` (`.cpl` → `control.exe`, `.msc` → `mmc.exe`).
@@ -168,6 +171,14 @@ Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà s
    - `crates/shell/src/app.rs`: giữ chu kỳ lưu `screen_time` là `300_000` ms (5 phút).
    - `crates/platform/src/gpu.rs`: giữ `should_query_celsius(...)` không đánh thức dGPU phụ đang ngủ, kèm test `sleeping_secondary_gpu_is_not_queried_for_temperature`.
    - `crates/platform/src/stats.rs`: giữ `DISK_TTL = 15s` cache `disks_cache`/`disks_at` và xóa cache trong `rest()` / khi `!ask.disks`.
+10. **Trình phát nhạc Mini nội bộ (`v0.7.1`)**:
+    - `crates/platform/src/player.rs`: tuyệt đối **không** gọi tĩnh `MFStartup`/`MFShutdown`/`MFCreateMediaType`/`MFCreateSourceReaderFromURL` — giữ nạp động lười qua `LoadLibraryExW` (`mfplat.dll`/`mfreadwrite.dll`) bên trong worker thread; giữ `Controller::new` không spawn thread; giữ event-driven WASAPI (`AUDCLNT_STREAMFLAGS_EVENTCALLBACK`, không polling, không `timeBeginPeriod(1)`), fade ramp `8 ms`, `IDLE_RELEASE = 20s`, và không ghi vị trí phát nhạc ra SSD.
+    - `crates/core/src/player.rs`: giữ `LOCAL_PLAYER_APP`, `collect_audio_paths` (1 cấp), `Queue`, `ScrubGate`, `should_release_idle`.
+    - `crates/shell/src/views/settings.rs`: giữ `home.player_volume` và `home.player_muted` trong danh sách `stays` của test `every_setting_is_on_one_page_or_stays_when_all_start_over`.
+11. **Menu Copy (`What::Clips`) & Win+V sạch (`v0.7.1`)**:
+    - `crates/shell/src/views/clips.rs`: giữ chiều rộng `super::home::W` (`456px`), bố cục 1 cột (lưới ảnh `COLS = 3`), `s.glow = Some(radius)`, `Act::ClipSelect`, nút mũi tên lên/xuống (`ARROWS = 26.0`) trên từng dòng, và test `clipboard_menu_matches_home_panel_width`.
+    - `crates/shell/src/input.rs`: **không** gọi lại `point_clip()` khi di chuột hoặc cuộn wheel.
+    - `crates/shell/src/clips.rs` & `crates/core/src/stash.rs`: giữ `Stash::move_item`/`can_move` (không vượt biên `Kept`/`Recent`), **không** gọi `self.keep(k)` trong `paste()`/`copy_item()`, và giữ `clipboard::write_transient(...)` trong `put()`.
 
 ---
 
@@ -178,3 +189,50 @@ Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà s
 3. `git diff --stat 0b93af7..upstream/main`
 4. Tạo nhánh thử merge riêng, chạy đủ `cargo fmt --all --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace`, `cargo build --release -p smooth-shell`.
 5. Cập nhật lại mốc commit upstream ở Mục 1.
+
+---
+
+## 6. Trình phát nhạc Mini nội bộ (Local Mini Music Player) — **Hoàn thành (`v0.7.1`)**
+
+Thiết kế và triển khai theo hướng **zero external crates** (dùng trực tiếp API có sẵn của Windows 11) để đáp ứng đủ cả 4 tiêu chí: **không phình dung lượng**, **không phình RAM**, **chi phí = 0 khi không dùng**, và **không ảnh hưởng xấu tới phần cứng**.
+
+### 6.1. Phạm vi tính năng (Strict Scope)
+
+- [x] Mở / kéo-thả file nhạc cục bộ (hoặc thư mục chứa nhạc, quét 1 cấp) — hỗ trợ sẵn các định dạng Windows 11 Media Foundation (MP3, WAV, FLAC, M4A/AAC, WMA, OGG/Opus, ALAC, AIFF/AIF) từ header Home, thẻ Media, menu chuột phải Dock (`Play local music…`), hoặc kéo-thả trực tiếp lên Pill / Home / Player.
+- [x] Phát / Tạm dừng (Play / Pause) và đóng hẳn (`×` khôi phục lại SMTC nếu có).
+- [x] Chuyển bài trước / sau (Prev / Next trong hàng đợi trong bộ nhớ, tự chuyển bài kế khi hết bài).
+- [x] Tua nhanh / kéo thanh tiến trình phát nhạc (Seek / Scrub, gộp lệnh khi đang kéo).
+- [x] Chỉnh âm lượng riêng (Volume slider) & Tắt tiếng (Mute), lưu debounced trong `config.toml` (`home.player_volume`, `home.player_muted`).
+
+### 6.2. Kiến trúc kỹ thuật đã triển khai (Zero external crates, Zero-cost when idle)
+
+- **Backend ([crates/platform/src/player.rs](file:///d:/Programing/Rust/WinDrift/crates/platform/src/player.rs))**:
+  - Giải mã streaming bằng Windows Media Foundation `IMFSourceReader` (`mfplat.dll` + `mfreadwrite.dll`, nạp động lười qua `LoadLibraryExW(..., LOAD_LIBRARY_SEARCH_SYSTEM32)` + `GetProcAddress` chỉ khi thực sự phát nhạc; **0 import tĩnh** trong bảng PE import của `windrift.exe`).
+  - Xuất âm thanh qua WASAPI Shared Mode (`IAudioClient` + `IAudioRenderClient`, `AUDCLNT_STREAMFLAGS_EVENTCALLBACK`, đệm `80 ms`, chờ sự kiện bằng `WaitForMultipleObjects`, không dùng polling loop và không gọi `timeBeginPeriod(1)`).
+  - Soft fade ramp tuyến tính `8 ms` trực tiếp trên PCM khi Play/Resume, Pause, Seek, Mute và đổi Volume chống tiếng nổ lách tách loa; tự mở lại endpoint mới đúng tại `position` khi gặp `AUDCLNT_E_DEVICE_INVALIDATED`.
+  - Đọc metadata (`PKEY_Title`, `PKEY_Music_Artist`/`PKEY_Author`, `PKEY_Media_Duration`, fallback `MF_PD_DURATION` và tên file) cùng ảnh bìa giới hạn `≤128×128` (`IShellItemImageFactory`) theo yêu cầu cho đúng bài đang phát — không quét nền thư mục nhạc, không tạo DB.
+  - **Vòng đời tài nguyên nghiêm ngặt**:
+    - Chưa phát: **0 thread, 0 DLL Media Foundation được nạp, 0 handle âm thanh, 0 KB RAM**.
+    - Dừng hẳn hoặc tạm dừng quá `20s`: đóng `IAudioClient` + `IMFSourceReader`, gọi `MFShutdown()` và thoát thread để CPU / USB DAC / tai nghe Bluetooth ngủ sâu; giữ `(path, position, duration, metadata)` trong RAM để tiếp tục đúng chỗ.
+- **Pure logic & Unit Tests ([crates/core/src/player.rs](file:///d:/Programing/Rust/WinDrift/crates/core/src/player.rs))**:
+  - `Queue`, `LOCAL_PLAYER_APP`, `is_audio_file`, `has_audio_input`, `collect_audio_paths` (1 cấp), `ScrubGate`, `should_release_idle` — 100% pure Rust, đủ unit tests.
+- **Tích hợp UI (`crates/shell`)**:
+  - Tái sử dụng trực tiếp thẻ nhạc `views/home.rs::media`, `What::Player`, thanh tiến trình kéo thả, sóng nhạc Pill; thêm `pick::audio()` (`IFileOpenDialog` + `FOS_ALLOWMULTISELECT`), `drop::Load::Audio`, nút `g::MUSIC` ở header Home, nút `g::FOLDER` trên thẻ Media, và `Play local music…` trong `Menu::Bar`.
+  - Chỉ lưu `home.player_volume` / `home.player_muted` (debounced); **tuyệt đối không ghi vị trí phát nhạc ra SSD**.
+
+### 6.3. Kết quả kiểm chứng thực tế (`v0.7.1`)
+
+| Tiêu chí | Kết quả đo thực tế | Đánh giá |
+|---|---|---|
+| Dung lượng binary | `4,024,320` → **`4,062,720` bytes** (**`+38,400` bytes / `+37.5 KB`**, `+0.95%`), **0 crate ngoài** | Đạt |
+| Import tĩnh PE | Không có `mfplat.dll`, không có `mfreadwrite.dll`, không có `vcruntime140` | Đạt |
+| RAM / tài nguyên khi không dùng | `0` thread `local-audio`, `0` DLL MF nạp, `0` handle âm thanh | Đạt |
+| Kiểm thử tự động | `cargo fmt --all --check` sạch, `clippy --all-targets -- -D warnings` sạch, `cargo test --workspace --locked` **821 passed, 0 failed** | Đạt |
+| Ảnh hưởng phần cứng | `0 byte` ghi SSD khi phát/tua, quét thư mục 1 cấp, event-driven WASAPI, tự thả thiết bị sau `20s` pause | Đạt |
+
+### 6.4. Lộ trình triển khai (Phase A → D) — **Đã hoàn tất**
+
+- [x] **Phase A — Pure core (`crates/core/src/player.rs`)**: `Queue`, lọc đuôi nhạc, duyệt thư mục 1 cấp, `ScrubGate`, `should_release_idle` + unit tests.
+- [x] **Phase B — Platform backend (`crates/platform/src/player.rs`)**: nạp động lười `IMFSourceReader` + WASAPI event-driven `IAudioClient` + soft fade `8 ms` + tự giải phóng sau `20s` pause + metadata/cover `≤128×128` + unit tests.
+- [x] **Phase C — Tích hợp UI (`crates/shell`)**: nối vào `state.rs`, `app.rs`, `acts.rs`, `input.rs`, `drop.rs`, `pick.rs`, `jobs.rs`, `views/home.rs`, `views/bar.rs`, `views/menu.rs`, và i18n `vi.txt`.
+- [x] **Phase D — Kiểm chứng thực tế**: đo dung lượng (`+37.5 KB`), xác nhận PE import không chứa `mfplat.dll` / `mfreadwrite.dll` / `vcruntime140`, pass toàn bộ `fmt` / `clippy` / `test` (`821 passed`).

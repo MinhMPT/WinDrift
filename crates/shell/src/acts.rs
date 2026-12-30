@@ -164,7 +164,11 @@ impl App {
             Act::Seek(to) => {
                 if let Some(t) = self.st.track.as_mut().filter(|t| t.can_seek) {
                     (t.position, t.at) = (to, Instant::now());
-                    let _ = self.to.media.send(media::Cmd::Seek(to));
+                    if self.st.is_local_media() {
+                        self.local_player.seek(to);
+                    } else {
+                        let _ = self.to.media.send(media::Cmd::Seek(to));
+                    }
                     self.dirty |= topic::MEDIA;
                 }
             }
@@ -319,6 +323,48 @@ impl App {
             Act::CloseWindow(h) => self.close_window(h),
 
             Act::Media(c) => {
+                if self.st.is_local_media() {
+                    match c {
+                        media::Cmd::Toggle => {
+                            if let Some(t) = &mut self.st.track {
+                                (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                                if let Some(k) = &mut self.st.keys {
+                                    k.hold = true;
+                                }
+                                self.dirty |= topic::MEDIA;
+                            }
+                            self.local_player.toggle();
+                        }
+                        media::Cmd::Pause => {
+                            if let Some(t) = &mut self.st.track {
+                                (t.position, t.at, t.playing) = (t.now(), Instant::now(), false);
+                                self.dirty |= topic::MEDIA;
+                            }
+                            self.local_player.pause();
+                        }
+                        media::Cmd::Next => self.local_step(1),
+                        media::Cmd::Prev => {
+                            if self.st.track.as_ref().is_some_and(|t| t.now() > 3.0) || !self.local_queue.can_prev() {
+                                if let Some(t) = self.st.track.as_mut() {
+                                    (t.position, t.at) = (0.0, Instant::now());
+                                    self.dirty |= topic::MEDIA;
+                                }
+                                self.local_player.seek(0.0);
+                            } else {
+                                self.local_step(-1);
+                            }
+                        }
+                        media::Cmd::Seek(pos) => {
+                            if let Some(t) = self.st.track.as_mut() {
+                                (t.position, t.at) = (pos, Instant::now());
+                                self.dirty |= topic::MEDIA;
+                            }
+                            self.local_player.seek(pos);
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
                 if matches!(c, media::Cmd::Source(_)) {
                     self.st.media_dismissed = None;
                 }
@@ -383,6 +429,8 @@ impl App {
                 }
             }
             Act::Paste(id) => self.paste(id),
+            Act::ClipSelect(id) => self.select_or_paste_clip(id),
+            Act::StashMove(id, delta) => self.move_clip(id, delta),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Words(path) => {
                 self.close(true);
@@ -513,11 +561,31 @@ impl App {
             }
 
             Act::MediaDismiss => {
-                if let Some(t) = &self.st.track {
+                if self.st.is_local_media() {
+                    self.local_player.stop();
+                    self.local_queue.clear();
+                    self.st.local_active = false;
+                    self.st.local_track = None;
+                    self.st.media_dismissed = None;
+                    let smtc = self.st.smtc_track.clone();
+                    self.track(smtc);
+                    self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
+                } else if let Some(t) = &self.st.track {
                     let _ = self.to.media.send(media::Cmd::Pause);
                     self.st.media_dismissed = Some(MediaDismissed { app: t.app.clone(), title: t.title.clone(), artist: t.artist.clone(), at: Instant::now() });
                     self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
                 }
+            }
+            Act::OpenMusic => {
+                self.close(false);
+                jobs::choose_audio(&self.link);
+            }
+            Act::LocalMute => {
+                let muted = !self.st.local_muted;
+                self.st.local_muted = muted;
+                self.local_player.set_muted(muted);
+                self.set(move |c| c.home.player_muted = muted);
+                self.dirty |= topic::MEDIA | topic::SOUND;
             }
             Act::Day(d) => {
                 self.st.day = d;

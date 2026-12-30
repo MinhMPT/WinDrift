@@ -34,6 +34,28 @@ pub fn picture() -> Option<String> {
 pub fn program() -> Option<String> {
     ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null())
 }
+/// Choose one or more local audio files for the built-in mini music player.
+pub fn audio() -> Vec<String> {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let Ok(d): Result<IFileOpenDialog> = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL) else { return vec![] };
+        let label = HSTRING::from(tr("Music"));
+        let pattern = w!("*.mp3;*.wav;*.flac;*.m4a;*.aac;*.wma;*.ogg;*.opus;*.alac;*.aiff;*.aif");
+        if d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(label.as_ptr()), pszSpec: pattern }]).is_err() {
+            return vec![];
+        }
+        if let Ok(opts) = d.GetOptions() {
+            let _ = d.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST);
+        }
+        if d.Show(None).is_err() {
+            return vec![];
+        }
+        let Ok(items) = d.GetResults() else { return vec![] };
+        let count = items.GetCount().unwrap_or(0);
+        (0..count).filter_map(|i| items.GetItemAt(i).ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)).collect()
+    }
+}
 /// A file with settings, to write into or to read from.
 pub fn settings(save: bool) -> Option<String> {
     let (kind, suggest) = if save { (&FileSaveDialog, w!("Smooth.toml")) } else { (&FileOpenDialog, PCWSTR::null()) };

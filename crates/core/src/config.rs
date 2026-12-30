@@ -980,6 +980,10 @@ pub struct Home {
     pub calendar: bool,
     /// Whether the Home calendar stays expanded to the full month grid.
     pub calendar_expanded: bool,
+    /// Remembered volume for the built-in local mini music player (0.0..=1.0).
+    pub player_volume: f32,
+    /// Remembered mute state for the built-in local mini music player.
+    pub player_muted: bool,
     pub focus_minutes: i64,
     /// The break that starts by itself afterwards; 0 for none.
     pub break_minutes: i64,
@@ -1282,6 +1286,8 @@ impl Default for Home {
             notifications: true,
             calendar: true,
             calendar_expanded: false,
+            player_volume: 0.8,
+            player_muted: false,
             focus_minutes: 25,
             break_minutes: 0,
             timers: [5, 15],
@@ -1535,6 +1541,7 @@ impl Config {
         self.home.break_minutes = self.home.break_minutes.clamp(0, 60);
         self.home.remind_minutes = self.home.remind_minutes.clamp(0, 24 * 60);
         self.home.timers = self.home.timers.map(|m| m.clamp(1, 180));
+        self.home.player_volume = if self.home.player_volume.is_finite() { self.home.player_volume.clamp(0.0, 1.0) } else { 0.8 };
         self.feeds.remember = self.feeds.remember.clamp(10, 1000);
     }
     /// The settings after somebody else changed the file. `None` while it is not whole: an editor may be halfway through, and a slip

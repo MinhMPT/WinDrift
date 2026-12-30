@@ -48,6 +48,9 @@ pub enum Msg {
     Key(os::keys::Key),
     ElevatedKeys(bool),
     Track(Option<os::media::Track>),
+    LocalTrack(Option<os::media::Track>),
+    LocalEnded,
+    ChosenAudio(Vec<String>),
     Players(Vec<os::media::Player>),
     /// Recordings of the song with that key; `None` if nobody answered.
     Songs(String, Option<Vec<Song>>),
@@ -925,6 +928,17 @@ pub fn wallpaper(link: &Link, screens: Vec<(isize, i32, i32, i32, i32)>, blur: b
         // Drop the result if a newer check has started.
         if LOOK.load(SeqCst) == turn {
             link.send(Msg::Wallpaper(small, accent, blurred));
+        }
+    });
+}
+
+/// Let the user choose local audio file(s) for the built-in mini music player.
+pub fn choose_audio(link: &Link) {
+    let link = link.clone();
+    thread("audio-pick", move || {
+        let picked = crate::pick::audio();
+        if !picked.is_empty() {
+            link.send(Msg::ChosenAudio(picked));
         }
     });
 }

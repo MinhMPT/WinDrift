@@ -1368,6 +1368,10 @@ fn says(f: &mut Flow, st: &State, ctx: Ctx, what: Pill, wide: f32) {
                 let r = r.center(30.0, 30.0);
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    None if t.app == smooth_core::player::LOCAL_PLAYER_APP => {
+                        ui.plate(r, 9.0, c.track);
+                        ui.p.icon(g::MUSIC, r, 15.0, music_color(st));
+                    }
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
@@ -1705,6 +1709,10 @@ fn brief(f: &mut Flow, st: &State, what: Pill) {
                 let r = r.center(30.0, 30.0);
                 match &st.cover {
                     Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    None if t.app == smooth_core::player::LOCAL_PLAYER_APP => {
+                        ui.plate(r, 9.0, c.track);
+                        ui.p.icon(g::MUSIC, r, 15.0, music_color(st));
+                    }
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });

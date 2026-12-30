@@ -305,6 +305,8 @@ pub struct App {
     rx: Receiver<Msg>,
     host: isize,
     pub to: Services,
+    pub local_player: os::player::Controller,
+    pub local_queue: smooth_core::player::Queue,
     pub screens: Vec<Overlay>,
     pub shown: Shown,
     pub dirty: u32,
@@ -516,6 +518,7 @@ impl App {
             let link = link.clone();
             store::Writer::new(move |p| link.send(Msg::NotSaved(p.to_path_buf())))
         };
+        let local_player = os::player::Controller::new(link.post(Msg::LocalTrack), link.post(|()| Msg::LocalEnded), st.local_volume, st.local_muted);
         let mut a = App {
             gfx,
             st,
@@ -525,6 +528,8 @@ impl App {
             rx,
             host,
             to,
+            local_player,
+            local_queue: smooth_core::player::Queue::default(),
             screens: vec![],
             shown: Shown::default(),
             dirty: topic::ALL,
@@ -1594,7 +1599,34 @@ impl App {
         self.used.0 = self.st.owner.get(&h).map(|id| self.st.profile(id).map_or(id, |p| &p.app).clone()).unwrap_or_default();
     }
 
-    fn track(&mut self, t: Option<media::Track>) {
+    pub fn open_local_music(&mut self, paths: Vec<String>) {
+        let inputs: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+        let files = smooth_core::player::collect_audio_paths(&inputs);
+        if files.is_empty() {
+            return;
+        }
+        self.local_queue.load(files, 0);
+        let Some(first) = self.local_queue.current().map(std::path::Path::to_path_buf) else { return };
+        let (can_prev, can_next) = (self.local_queue.can_prev(), self.local_queue.can_next());
+        self.st.local_active = true;
+        self.st.media_dismissed = None;
+        self.cancel(Tick::Song);
+        self.next_track = None;
+        self.local_player.open(first, can_prev, can_next);
+        self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
+    }
+
+    pub fn local_step(&mut self, delta: isize) {
+        let target = if delta > 0 { self.local_queue.advance() } else { self.local_queue.prev() }.map(std::path::Path::to_path_buf);
+        if let Some(path) = target {
+            let (can_prev, can_next) = (self.local_queue.can_prev(), self.local_queue.can_next());
+            self.st.media_dismissed = None;
+            self.local_player.open(path, can_prev, can_next);
+            self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
+        }
+    }
+
+    pub fn track(&mut self, t: Option<media::Track>) {
         let st = &mut self.st;
         match t.as_ref().and_then(|t| t.cover.as_ref()) {
             Some(p) if st.cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, p)) => {}
@@ -1640,6 +1672,10 @@ impl App {
                 self.dirty |= topic::PLAYERS;
             }
             Msg::Track(t) => {
+                st.smtc_track = t.clone();
+                if st.local_active {
+                    return;
+                }
                 if st.between_songs(t.as_ref(), self.shown.panel.is_some() || st.keys.is_some()) {
                     self.next_track = t;
                     self.after(Tick::Song, 350);
@@ -1648,6 +1684,19 @@ impl App {
                     self.track(t);
                 }
             }
+            Msg::LocalTrack(t) => {
+                st.local_track = t.clone();
+                if st.local_active {
+                    self.cancel(Tick::Song);
+                    self.track(t);
+                }
+            }
+            Msg::LocalEnded => {
+                if self.st.local_active && self.local_queue.can_next() {
+                    self.local_step(1);
+                }
+            }
+            Msg::ChosenAudio(paths) => self.open_local_music(paths),
             Msg::Songs(key, found) => {
                 if found.is_some() {
                     self.songs.insert(key, found);
@@ -3957,6 +4006,7 @@ impl App {
         win::destroy(self.host);
         self.screen_time();
         self.save_now();
+        self.local_player.stop();
         audio::stop_listening();
         keys::shutdown();
         tray::stop();

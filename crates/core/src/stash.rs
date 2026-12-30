@@ -323,6 +323,32 @@ impl Stash {
         self.items = keep;
         images(&gone)
     }
+    /// Whether `id` can move one step (`delta < 0` = up, `delta > 0` = down) in `visible`
+    /// without crossing the boundary between pinned and unpinned items.
+    pub fn can_move(&self, id: u64, delta: i8, visible: &[u64]) -> bool {
+        self.move_pair(id, delta, visible).is_some()
+    }
+    /// Move `id` one visible slot up (`delta < 0`) or down (`delta > 0`) within its pinned section.
+    pub fn move_item(&mut self, id: u64, delta: i8, visible: &[u64]) -> bool {
+        let Some((a, b)) = self.move_pair(id, delta, visible) else { return false };
+        self.items.swap(a, b);
+        true
+    }
+    fn move_pair(&self, id: u64, delta: i8, visible: &[u64]) -> Option<(usize, usize)> {
+        if delta == 0 {
+            return None;
+        }
+        let pos = visible.iter().position(|x| *x == id)?;
+        let step = if delta < 0 { -1isize } else { 1isize };
+        let next = pos as isize + step;
+        if next < 0 || next as usize >= visible.len() {
+            return None;
+        }
+        let other = visible[next as usize];
+        let a = self.items.iter().position(|i| i.id == id)?;
+        let b = self.items.iter().position(|i| i.id == other)?;
+        (self.items[a].pinned == self.items[b].pinned).then_some((a, b))
+    }
     /// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
     pub fn find(&self, query: &str, sort: Sort) -> Vec<u64> {
         let words: Vec<String> = query.split_whitespace().map(plain).collect();
@@ -572,6 +598,37 @@ mod tests {
         assert_eq!(s.tidy(8 * DAY + 1, 7), Some(vec!["old.png".to_string()]));
         assert_eq!(s.items.iter().map(|i| i.line()).collect::<Vec<_>>(), ["new", "no time", "kept"]);
         assert_eq!(s.tidy(8 * DAY + 1, 7), None);
+    }
+    #[test]
+    fn moves_items_within_pinned_and_unpinned_sections_without_crossing() {
+        let mut s = Stash::default();
+        s.push(text("one"), 1, None);
+        s.push(text("two"), 2, None);
+        s.push(text("three"), 3, None);
+        s.push(text("pin-a"), 4, None);
+        s.push(text("pin-b"), 5, None);
+        // Pin the two newest items (ids 4 and 5).
+        s.items[0].pinned = true;
+        s.items[1].pinned = true;
+        let visible = s.find("", Sort::All);
+        assert_eq!(visible, [5, 4, 3, 2, 1]);
+        // Cannot cross pinned <-> unpinned boundary.
+        assert!(!s.can_move(4, 1, &visible));
+        assert!(!s.can_move(3, -1, &visible));
+        assert!(!s.move_item(4, 1, &visible));
+        // Reorder within pinned section.
+        assert!(s.move_item(5, 1, &visible));
+        assert_eq!(s.find("", Sort::All), [4, 5, 3, 2, 1]);
+        // Reorder within unpinned section.
+        let visible = s.find("", Sort::All);
+        assert!(s.move_item(2, -1, &visible));
+        assert_eq!(s.find("", Sort::All), [4, 5, 2, 3, 1]);
+        // Filtered sort view moves only across visible matches.
+        s.push(image("pic"), 6, Some(SHOT));
+        let texts = s.find("", Sort::Texts);
+        assert!(texts.contains(&3) && texts.contains(&1));
+        assert!(s.move_item(1, -1, &texts));
+        assert_eq!(s.find("", Sort::Texts).iter().copied().rev().take(2).collect::<Vec<_>>(), [3, 1]);
     }
     #[test]
     fn reads_what_older_versions_wrote() {

@@ -18,6 +18,8 @@ use windows::Win32::UI::Shell::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Load {
     Files,
+    /// Audio files or folders containing audio files at top level.
+    Audio,
     /// Files that start something.
     Programs,
     /// Pictures that are no files yet: browsers hand them over like that, and mail programs.
@@ -160,6 +162,8 @@ fn load(d: &IDataObject) -> Load {
     if !f.is_empty() {
         if f.iter().all(|f| apps::starts_something(f)) {
             Load::Programs
+        } else if smooth_core::player::has_audio_input(&f) {
+            Load::Audio
         } else {
             Load::Files
         }
