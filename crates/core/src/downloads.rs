@@ -70,6 +70,8 @@ pub struct BrowserHint {
 
 const PARTIAL_SUFFIXES: &[&str] = &[".crdownload", ".part", ".opdownload", ".download", ".partial", ".bc!", ".!ut", ".fdmdownload", ".idm"];
 const MAX_ITEMS: usize = 12;
+/// Partial files older than this without growth are treated as abandoned until resumed.
+pub const STALE_PARTIAL_SECS: i64 = 120;
 
 /// Whether a filename ends with a well-known browser or downloader partial suffix.
 pub fn is_partial_name(name: &str) -> bool {
@@ -132,6 +134,7 @@ struct ActiveTrack {
     last_ms: u64,
     updated_at: i64,
     last_bytes: u64,
+    last_growth_at: i64,
     /// True once confirmed as a real download (always true for known partial suffixes or matched browser hints).
     confirmed: bool,
 }
@@ -148,6 +151,33 @@ pub struct Tracker {
 impl Tracker {
     pub fn has_active(&self) -> bool {
         self.active.values().any(|a| a.confirmed)
+    }
+
+    /// True only while at least one fresh partial file still lacks a confirmed filename or total size.
+    pub fn needs_hints_for(&self, snaps: &[FileSnap], now_secs: i64) -> bool {
+        for s in snaps {
+            if !is_partial_name(&s.name) && !is_tmp_name(&s.name) {
+                continue;
+            }
+            if now_secs.saturating_sub(s.modified) > STALE_PARTIAL_SECS {
+                continue;
+            }
+            let temp_key = norm_key(&s.path);
+            match self.active.get(&temp_key) {
+                Some(a) => {
+                    if a.total.is_none() || is_unconfirmed_temp(basename(&a.target_path)) {
+                        return true;
+                    }
+                }
+                None => {
+                    let derived = norm_key(&sibling_target(&s.path));
+                    if !self.dismissed.contains(&derived) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub fn dismiss(&mut self, id: &str) -> Vec<DownloadItem> {
@@ -211,11 +241,16 @@ impl Tracker {
         }
 
         // Update/create active tracks from current partial files.
+        let mut stale_temps: Vec<String> = Vec::new();
         for s in snaps {
             let temp_key = norm_key(&s.path);
             let partial = is_partial_name(&s.name);
             let tmp = !partial && is_tmp_name(&s.name);
             if !partial && !tmp {
+                continue;
+            }
+            let is_existing = self.active.contains_key(&temp_key);
+            if !is_existing && now_secs.saturating_sub(s.modified) > STALE_PARTIAL_SECS {
                 continue;
             }
             let hint = hint_by_current.get(&temp_key).copied();
@@ -253,6 +288,13 @@ impl Tracker {
             let total = hint.and_then(|h| h.total.filter(|&t| t > 0)).or_else(|| self.active.get(&temp_key).and_then(|a| a.total));
 
             if let Some(cur) = self.active.get_mut(&temp_key) {
+                let grew = received > cur.last_bytes;
+                if grew || s.modified > cur.last_growth_at {
+                    cur.last_growth_at = now_secs.max(s.modified);
+                } else if now_secs.saturating_sub(s.modified.max(cur.last_growth_at)) > STALE_PARTIAL_SECS {
+                    stale_temps.push(temp_key.clone());
+                    continue;
+                }
                 let dt = now_ms.saturating_sub(cur.last_ms) as f64 / 1000.0;
                 if dt >= 0.2 {
                     let delta = received.saturating_sub(cur.last_bytes) as f64;
@@ -271,9 +313,27 @@ impl Tracker {
             } else if !self.dismissed.contains(&id) {
                 self.active.insert(
                     temp_key.clone(),
-                    ActiveTrack { id, name, target_path, temp_path: s.path.clone(), received, total, speed: 0.0, last_ms: now_ms, updated_at: now_secs, last_bytes: received, confirmed: true },
+                    ActiveTrack {
+                        id,
+                        name,
+                        target_path,
+                        temp_path: s.path.clone(),
+                        received,
+                        total,
+                        speed: 0.0,
+                        last_ms: now_ms,
+                        updated_at: now_secs,
+                        last_bytes: received,
+                        last_growth_at: s.modified.max(0),
+                        confirmed: true,
+                    },
                 );
             }
+        }
+
+        // Drop stale partial files without marking them completed so resumed downloads re-enter cleanly.
+        for temp_key in stale_temps {
+            self.active.remove(&temp_key);
         }
 
         // Remove stale `.tmp` entries that vanished without ever becoming active.
@@ -443,5 +503,39 @@ mod tests {
 
         let after_dismiss = t.dismiss(&after_clear[0].id);
         assert!(after_dismiss.is_empty());
+    }
+
+    #[test]
+    fn stale_partial_file_is_ignored_until_it_resumes() {
+        let mut t = Tracker::default();
+        let part = r"C:\DL\old.iso.crdownload";
+        // Old abandoned partial file is ignored immediately.
+        assert!(t.reconcile(&[snap(part, 1024, 100)], &[], 1000, 100 + STALE_PARTIAL_SECS + 1).is_empty());
+
+        // Active download that stops growing is evicted without completing.
+        assert_eq!(t.reconcile(&[snap(part, 1024, 500)], &[], 2000, 500).len(), 1);
+        assert!(t.reconcile(&[snap(part, 1024, 500)], &[], 3000, 500 + STALE_PARTIAL_SECS + 1).is_empty());
+
+        // Resuming the download (newer mtime and/or size) tracks it again.
+        let resumed = t.reconcile(&[snap(part, 2048, 700)], &[], 4000, 700);
+        assert_eq!(resumed.len(), 1);
+        assert!(resumed[0].is_active());
+    }
+
+    #[test]
+    fn needs_hints_stops_once_metadata_is_resolved() {
+        let mut t = Tracker::default();
+        let temp = r"C:\DL\Unconfirmed 999.crdownload";
+        let target = r"C:\DL\app.zip";
+        let s = snap(temp, 512, 100);
+        assert!(t.needs_hints_for(std::slice::from_ref(&s), 100));
+        // Stale files never request browser DB hints.
+        assert!(!t.needs_hints_for(std::slice::from_ref(&s), 100 + STALE_PARTIAL_SECS + 1));
+
+        let hint = BrowserHint { current_path: temp.into(), target_path: target.into(), received: 512, total: Some(4096), completed: false };
+        let items = t.reconcile(std::slice::from_ref(&s), &[hint], 1000, 100);
+        assert_eq!(items.len(), 1);
+        // Both target name and total size are now known -> no further DB polling needed.
+        assert!(!t.needs_hints_for(&[s], 105));
     }
 }

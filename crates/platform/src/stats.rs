@@ -67,11 +67,16 @@ pub struct Ask {
     pub top: Option<(By, HashSet<u32>)>,
 }
 
+const DISK_TTL: Duration = Duration::from_secs(15);
+
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
     net: Flow,
     net_at: Option<Instant>,
+    /// Cached free space and labels of fixed drives so secondary HDDs are polled gently.
+    disks_cache: Vec<Disk>,
+    disks_at: Option<Instant>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
     /// How long each process worked, and its path, for `top()`.
@@ -136,7 +141,19 @@ impl Sampler {
         let now = Instant::now();
         let secs = self.net_at.replace(now).map_or(0.0, |at| (now - at).as_secs_f64());
         let (down, up) = self.net.speed(traffic, secs);
-        let mut list = if ask.disks { disks() } else { vec![] };
+        let mut list = if ask.disks {
+            let current = fixed();
+            let same = self.disks_cache.len() == current.len() && self.disks_cache.iter().map(|d| d.letter).eq(current.iter().copied());
+            if !same || self.disks_at.is_none_or(|t| t.elapsed() >= DISK_TTL) {
+                self.disks_cache = current.into_iter().filter_map(disk).collect();
+                self.disks_at = Some(Instant::now());
+            }
+            self.disks_cache.clone()
+        } else {
+            self.disks_cache.clear();
+            self.disks_at = None;
+            vec![]
+        };
         if ask.disk_activity && !list.is_empty() {
             self.activity(&mut list);
         } else {
@@ -155,6 +172,8 @@ impl Sampler {
     pub fn rest(&mut self) {
         self.cards.rest();
         self.utility = None;
+        self.disks_cache.clear();
+        self.disks_at = None;
         self.clear_top();
     }
 
@@ -433,8 +452,16 @@ mod tests {
     fn sample_skips_disks_and_clears_drive_history_when_unused() {
         let mut s = Sampler::default();
         s.drives.insert(0, (10, 20));
+        s.disks_cache.push(Disk { letter: 'C', ..Default::default() });
+        s.disks_at = Some(Instant::now());
         let out = s.sample(&Ask::default());
         assert!(out.disks.is_empty());
         assert!(s.drives.is_empty());
+        assert!(s.disks_cache.is_empty() && s.disks_at.is_none());
+
+        s.disks_cache.push(Disk { letter: 'D', ..Default::default() });
+        s.disks_at = Some(Instant::now());
+        s.rest();
+        assert!(s.disks_cache.is_empty() && s.disks_at.is_none());
     }
 }

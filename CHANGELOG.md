@@ -29,6 +29,12 @@ What is under a version here becomes the text of its release, and what the progr
 - **Show Desktop Auto-Hide & Virtual Desktop Ordering (v0.7.0 Patch)**:
   - Fixed dock staying stuck visible after using **Show Desktop** (`taskbar::toggle_desktop()` now grants `AllowSetForegroundWindow(ASFW_ANY)`, `App` suppresses spurious `HSHELL_FLASH` alerts during the Show Desktop transition window, schedules `Tick::Look` to re-check departure promptly, and `activated()` always clears attention for both `root_owner(front)` and `front`).
   - Fixed app list order getting scrambled when switching between virtual desktops (per-desktop app order keyed by Windows Virtual Desktop GUID, global pinned order reconciled in-place via `tasks::sync_pins`, preserved `win_order`/`opened` and `known_owner` across desktop switches, continuous `desks::watch`, and synchronous `desks::current()` reads in `windows()`).
+- **Hardware Longevity & SSD/Power Optimizations (v0.7.0 Patch)**:
+  - Eliminated unconditional 2-second `tray_cache.bin` atomic writes via dirty tracking (`CacheSchedule`), 5s settle / 30s minimum write interval, FNV-1a payload deduplication, and flush-on-exit in `WM_DESTROY`.
+  - Eliminated repeated up-to-64 MB browser `History`/`places.sqlite` disk copies during downloads via direct read-only SQLite access first (shared copy fallback only when locked), DB `(len, mtime)` stamp caching, metadata-needed gating (`Tracker::needs_hints_for`), 3s probe backoff, and 120s stale partial-file cutoff (`STALE_PARTIAL_SECS`).
+  - Reduced `screen_time` (`screen.json`) background save cadence from 60s to 5 minutes (still flushed immediately on exit/shutdown).
+  - Fixed hybrid-GPU temperature polling waking a sleeping secondary dGPU when `wanted` is auto (`should_query_celsius`).
+  - Cached fixed-disk free-space/label queries for 15s (`DISK_TTL`) to be gentler on secondary HDDs while keeping disk activity percentages live.
 - **Seamless v0.6.2 Compatibility**: Full `config.toml` compatibility when upgrading from v0.6.2.
 - **Brand, Docs & i18n**: Updated gradient WinDrift logo, synced `README.md` branding / Tech Stack / Privacy documentation, and refreshed `en` & `vi` catalogs (including accentless Vietnamese search & OTP hints).
 

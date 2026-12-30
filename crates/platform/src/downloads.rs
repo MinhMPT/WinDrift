@@ -1,7 +1,7 @@
 //! Watching download folders for browser downloads, with best-effort Chromium/Firefox DB metadata.
 use crate::Post;
 use smooth_core::downloads::{is_partial_name, is_tmp_name, BrowserHint, DownloadItem, FileSnap, Tracker};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -26,8 +26,10 @@ pub enum Cmd {
 const MAX_DB_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_WAL_BYTES: u64 = 16 * 1024 * 1024;
 const RECENT_SECS: i64 = 120;
-const DB_POLL_MS: u64 = 1500;
+const DB_POLL_MS: u64 = 3000;
 const ACTIVE_WAIT_MS: u32 = 500;
+
+type DbStamp = ((u64, i64), Option<(u64, i64)>);
 
 /// The user's Windows Downloads folder, falling back to `%USERPROFILE%\Downloads`.
 pub fn default_dir() -> Option<PathBuf> {
@@ -82,8 +84,7 @@ fn snapshot_dirs(dirs: &[PathBuf], now_secs: i64) -> Vec<FileSnap> {
                 continue;
             }
             let modified = meta.modified().map(file_unix_secs).unwrap_or(0);
-            let partial = is_partial_name(&name) || is_tmp_name(&name);
-            if partial || now_secs.saturating_sub(modified) <= RECENT_SECS {
+            if now_secs.saturating_sub(modified) <= RECENT_SECS {
                 snaps.push(FileSnap { path: entry.path().to_string_lossy().into_owned(), name, bytes: meta.len(), modified });
             }
         }
@@ -194,7 +195,37 @@ fn firefox_places_files(now_secs: i64) -> Vec<PathBuf> {
     out
 }
 
+fn db_stamp(path: &Path) -> Option<DbStamp> {
+    let of = |p: &Path| {
+        let m = std::fs::metadata(p).ok()?;
+        m.is_file().then(|| (m.len(), m.modified().map(file_unix_secs).unwrap_or(0)))
+    };
+    let wal = PathBuf::from(format!("{}-wal", path.to_string_lossy()));
+    Some((of(path)?, of(&wal)))
+}
+
+fn query_chromium(path: &Path) -> Option<Vec<BrowserHint>> {
+    let db = crate::sqlite::Db::open(path)?;
+    let sql = c"SELECT current_path, target_path, received_bytes, total_bytes, state FROM downloads WHERE state IN (0, 1) ORDER BY start_time DESC LIMIT 20";
+    let rows = db.rows(sql, 0)?;
+    let mut hints = Vec::new();
+    for r in rows {
+        if r.len() < 5 {
+            continue;
+        }
+        let received = r[2].parse::<u64>().unwrap_or(0);
+        let total = r[3].parse::<i64>().ok().filter(|&v| v > 0).map(|v| v as u64);
+        let completed = r[4] == "1";
+        hints.push(BrowserHint { current_path: r[0].clone(), target_path: r[1].clone(), received, total, completed });
+    }
+    Some(hints)
+}
+
 fn probe_chromium(hist: &Path, probe: &Path) -> Vec<BrowserHint> {
+    // Prefer direct read-only SQLite access to avoid copying multi-MB History DBs to disk.
+    if let Some(hints) = query_chromium(hist) {
+        return hints;
+    }
     cleanup_probe(probe);
     if !copy_shared(hist, probe, MAX_DB_BYTES) {
         return vec![];
@@ -204,26 +235,36 @@ fn probe_chromium(hist: &Path, probe: &Path) -> Vec<BrowserHint> {
         let wal_dst = PathBuf::from(format!("{}-wal", probe.to_string_lossy()));
         let _ = copy_shared(&wal_src, &wal_dst, MAX_WAL_BYTES);
     }
-    let mut hints = Vec::new();
-    if let Some(db) = crate::sqlite::Db::open(probe) {
-        let sql = c"SELECT current_path, target_path, received_bytes, total_bytes, state FROM downloads WHERE state IN (0, 1) ORDER BY start_time DESC LIMIT 20";
-        if let Some(rows) = db.rows(sql, 0) {
-            for r in rows {
-                if r.len() < 5 {
-                    continue;
-                }
-                let received = r[2].parse::<u64>().unwrap_or(0);
-                let total = r[3].parse::<i64>().ok().filter(|&v| v > 0).map(|v| v as u64);
-                let completed = r[4] == "1";
-                hints.push(BrowserHint { current_path: r[0].clone(), target_path: r[1].clone(), received, total, completed });
-            }
-        }
-    }
+    let hints = query_chromium(probe).unwrap_or_default();
     cleanup_probe(probe);
     hints
 }
 
+fn query_firefox(path: &Path) -> Option<Vec<BrowserHint>> {
+    let db = crate::sqlite::Db::open(path)?;
+    let sql = c"SELECT a.content, (SELECT b.content FROM moz_annos b JOIN moz_anno_attributes bt ON bt.id = b.anno_attribute_id WHERE b.place_id = a.place_id AND bt.name = 'downloads/destinationFileURI' LIMIT 1) FROM moz_annos a JOIN moz_anno_attributes t ON t.id = a.anno_attribute_id WHERE t.name = 'downloads/metaData' ORDER BY a.lastModified DESC LIMIT 10";
+    let rows = db.rows(sql, 0)?;
+    let mut hints = Vec::new();
+    for r in rows {
+        if r.len() < 2 {
+            continue;
+        }
+        let target = r[1].strip_prefix("file:///").map(|s| decode_file_uri(s).replace('/', "\\")).unwrap_or_default();
+        if target.is_empty() {
+            continue;
+        }
+        let total = parse_json_u64(&r[0], "fileSize").filter(|&v| v > 0);
+        let completed = r[0].contains("\"state\":1");
+        let current_path = if completed { target.clone() } else { format!("{target}.part") };
+        hints.push(BrowserHint { current_path, target_path: target, received: 0, total, completed });
+    }
+    Some(hints)
+}
+
 fn probe_firefox(places: &Path, probe: &Path) -> Vec<BrowserHint> {
+    if let Some(hints) = query_firefox(places) {
+        return hints;
+    }
     cleanup_probe(probe);
     if !copy_shared(places, probe, MAX_DB_BYTES) {
         return vec![];
@@ -233,25 +274,7 @@ fn probe_firefox(places: &Path, probe: &Path) -> Vec<BrowserHint> {
         let wal_dst = PathBuf::from(format!("{}-wal", probe.to_string_lossy()));
         let _ = copy_shared(&wal_src, &wal_dst, MAX_WAL_BYTES);
     }
-    let mut hints = Vec::new();
-    if let Some(db) = crate::sqlite::Db::open(probe) {
-        let sql = c"SELECT a.content, (SELECT b.content FROM moz_annos b JOIN moz_anno_attributes bt ON bt.id = b.anno_attribute_id WHERE b.place_id = a.place_id AND bt.name = 'downloads/destinationFileURI' LIMIT 1) FROM moz_annos a JOIN moz_anno_attributes t ON t.id = a.anno_attribute_id WHERE t.name = 'downloads/metaData' ORDER BY a.lastModified DESC LIMIT 10";
-        if let Some(rows) = db.rows(sql, 0) {
-            for r in rows {
-                if r.len() < 2 {
-                    continue;
-                }
-                let target = r[1].strip_prefix("file:///").map(|s| decode_file_uri(s).replace('/', "\\")).unwrap_or_default();
-                if target.is_empty() {
-                    continue;
-                }
-                let total = parse_json_u64(&r[0], "fileSize").filter(|&v| v > 0);
-                let completed = r[0].contains("\"state\":1");
-                let current_path = if completed { target.clone() } else { format!("{target}.part") };
-                hints.push(BrowserHint { current_path, target_path: target, received: 0, total, completed });
-            }
-        }
-    }
+    let hints = query_firefox(probe).unwrap_or_default();
     cleanup_probe(probe);
     hints
 }
@@ -291,23 +314,45 @@ fn hex(b: u8) -> Option<u8> {
     }
 }
 
-fn browser_hints(snaps: &[FileSnap], now_secs: i64) -> Vec<BrowserHint> {
+fn browser_hints(snaps: &[FileSnap], now_secs: i64, db_cache: &mut HashMap<PathBuf, (DbStamp, Vec<BrowserHint>)>) -> Vec<BrowserHint> {
     let has_partial = snaps.iter().any(|s| is_partial_name(&s.name) || is_tmp_name(&s.name));
     if !has_partial {
         return vec![];
     }
     let probe = crate::util::data_dir().join("dl_probe.db");
     let _ = std::fs::create_dir_all(crate::util::data_dir());
+    let mut live_dbs: HashSet<PathBuf> = HashSet::new();
     let mut hints = Vec::new();
     for hist in chromium_history_files(now_secs) {
-        hints.extend(probe_chromium(&hist, &probe));
+        let Some(stamp) = db_stamp(&hist) else { continue };
+        let entry = match db_cache.get(&hist) {
+            Some((prev, cached)) if *prev == stamp => cached.clone(),
+            _ => {
+                let fresh = probe_chromium(&hist, &probe);
+                db_cache.insert(hist.clone(), (stamp, fresh.clone()));
+                fresh
+            }
+        };
+        live_dbs.insert(hist);
+        hints.extend(entry);
     }
     let has_part = snaps.iter().any(|s| s.name.to_ascii_lowercase().ends_with(".part"));
     if has_part {
         for places in firefox_places_files(now_secs) {
-            hints.extend(probe_firefox(&places, &probe));
+            let Some(stamp) = db_stamp(&places) else { continue };
+            let entry = match db_cache.get(&places) {
+                Some((prev, cached)) if *prev == stamp => cached.clone(),
+                _ => {
+                    let fresh = probe_firefox(&places, &probe);
+                    db_cache.insert(places.clone(), (stamp, fresh.clone()));
+                    fresh
+                }
+            };
+            live_dbs.insert(places);
+            hints.extend(entry);
         }
     }
+    db_cache.retain(|k, _| live_dbs.contains(k));
     hints
 }
 
@@ -362,6 +407,8 @@ pub fn start(post: Post<Vec<DownloadItem>>, mut enabled: bool, mut custom_dir: S
         let mut last_items: Vec<DownloadItem> = Vec::new();
         let mut last_db_probe: Option<Instant> = None;
         let mut cached_hints: Vec<BrowserHint> = Vec::new();
+        let mut db_cache: HashMap<PathBuf, (DbStamp, Vec<BrowserHint>)> = HashMap::new();
+        cleanup_probe(&crate::util::data_dir().join("dl_probe.db"));
         let mut dirs = if enabled { dirs_for(&custom_dir) } else { vec![] };
         let mut watches = open_watches(&dirs);
         let origin = Instant::now();
@@ -378,8 +425,8 @@ pub fn start(post: Post<Vec<DownloadItem>>, mut enabled: bool, mut custom_dir: S
             let now_secs = crate::util::now();
             let now_ms = origin.elapsed().as_millis() as u64;
             let snaps = snapshot_dirs(&dirs, now_secs);
-            if snaps.iter().any(|s| is_partial_name(&s.name)) {
-                cached_hints = browser_hints(&snaps, now_secs);
+            if tracker.needs_hints_for(&snaps, now_secs) {
+                cached_hints = browser_hints(&snaps, now_secs, &mut db_cache);
                 last_db_probe = Some(Instant::now());
             }
             let items = tracker.reconcile(&snaps, &cached_hints, now_ms, now_secs);
@@ -470,21 +517,25 @@ pub fn start(post: Post<Vec<DownloadItem>>, mut enabled: bool, mut custom_dir: S
             let now_secs = crate::util::now();
             let now_ms = origin.elapsed().as_millis() as u64;
             let snaps = snapshot_dirs(&dirs, now_secs);
-            let need_probe = snaps.iter().any(|s| is_partial_name(&s.name) || is_tmp_name(&s.name));
-            if need_probe {
-                if last_db_probe.is_none_or(|t| t.elapsed() >= Duration::from_millis(DB_POLL_MS)) {
-                    cached_hints = browser_hints(&snaps, now_secs);
+            let has_partial = snaps.iter().any(|s| is_partial_name(&s.name) || is_tmp_name(&s.name));
+            if has_partial {
+                if tracker.needs_hints_for(&snaps, now_secs) && last_db_probe.is_none_or(|t| t.elapsed() >= Duration::from_millis(DB_POLL_MS)) {
+                    cached_hints = browser_hints(&snaps, now_secs, &mut db_cache);
                     last_db_probe = Some(Instant::now());
                 }
             } else if !cached_hints.is_empty() {
                 // Keep hints for one final reconcile when a temp file vanishes into its completed file.
                 let items = tracker.reconcile(&snaps, &cached_hints, now_ms, now_secs);
                 cached_hints.clear();
+                db_cache.clear();
                 last_db_probe = None;
                 emit(items, &mut last_items);
                 continue;
             }
             let items = tracker.reconcile(&snaps, &cached_hints, now_ms, now_secs);
+            if !tracker.has_active() && cached_hints.is_empty() {
+                db_cache.clear();
+            }
             emit(items, &mut last_items);
         }
     });

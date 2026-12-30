@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -375,6 +376,7 @@ struct Host {
     asked: Asked,
     /// How many of `CALLS` are over.
     calls: usize,
+    cache: CacheSchedule,
 }
 thread_local!(static HOST: RefCell<Option<Host>> = const { RefCell::new(None) });
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -707,6 +709,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         Some(changed) => {
                             ok = LRESULT(1);
                             if changed {
+                                host.cache.mark_dirty(Instant::now());
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                         }
@@ -715,6 +718,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         None if r.what == MODIFY && through.0 != 0 => {
                             ok = LRESULT(0);
                             if adopt(&mut host.icons, &r, image) {
+                                host.cache.mark_dirty(Instant::now());
                                 events.push((host.post.clone(), Event::Icons(host.icons.clone())));
                             }
                             if host.asked.again(r.hwnd) {
@@ -787,8 +791,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                         let more = host.asked.missing(owners(), &host.icons, window_pid);
                         ask.extend(more.into_iter().filter(|w| !ask.contains(w)).collect::<Vec<_>>());
                     }
-                    if !host.icons.is_empty() {
-                        save_cache(&host.icons);
+                    let now = Instant::now();
+                    if n != host.icons.len() {
+                        host.cache.mark_dirty(now);
+                    }
+                    if !host.icons.is_empty() && host.cache.due(now, false) {
+                        save_cache_scheduled(&host.icons, &mut host.cache, now);
                     }
                     (n != host.icons.len()).then(|| (host.post.clone(), host.icons.clone()))
                 });
@@ -803,9 +811,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 LRESULT(0)
             }
             WM_DESTROY => {
-                HOST.with_borrow(|host| {
+                HOST.with_borrow_mut(|host| {
                     if let Some(host) = host {
-                        save_cache(&host.icons);
+                        let now = Instant::now();
+                        if !host.icons.is_empty() && host.cache.due(now, true) {
+                            save_cache_scheduled(&host.icons, &mut host.cache, now);
+                        }
                     }
                 });
                 return_tasks();
@@ -829,10 +840,19 @@ pub fn start(post: Post<Event>) {
         let Ok(hi) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: w!("Shell_TrayWnd"), ..Default::default() };
         RegisterClassW(&wc);
-        let cached = load_cache();
+        let (cached, cached_hash) = load_cache();
         let known_hwnds: Vec<isize> = cached.iter().map(|i| i.hwnd).collect();
         let emit_cached = (!cached.is_empty()).then(|| (post.clone(), cached.clone()));
-        HOST.set(Some(Host { icons: cached, badges: Badges::new(), progress: HashMap::new(), post, restart: Restart::default(), asked: Asked::default(), calls: 0 }));
+        HOST.set(Some(Host {
+            icons: cached,
+            badges: Badges::new(),
+            progress: HashMap::new(),
+            post,
+            restart: Restart::default(),
+            asked: Asked::default(),
+            calls: 0,
+            cache: CacheSchedule::seeded(cached_hash),
+        }));
         if let Some((p, icons)) = emit_cached {
             p(Event::Icons(icons));
         }
@@ -961,6 +981,46 @@ fn fallback_icon(w: isize) -> Option<Pixels> {
 const CACHE_MAGIC: &[u8; 8] = b"WDTRAY01";
 const MAX_CACHED_ICONS: usize = 256;
 const MAX_ICON_DIM: u32 = 512;
+const CACHE_SETTLE: Duration = Duration::from_secs(5);
+const CACHE_MIN_GAP: Duration = Duration::from_secs(30);
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+#[derive(Default)]
+struct CacheSchedule {
+    dirty_since: Option<Instant>,
+    last_saved: Option<Instant>,
+    last_hash: Option<u64>,
+}
+impl CacheSchedule {
+    fn seeded(last_hash: Option<u64>) -> Self {
+        Self { dirty_since: None, last_saved: None, last_hash }
+    }
+    fn mark_dirty(&mut self, now: Instant) {
+        if self.dirty_since.is_none() {
+            self.dirty_since = Some(now);
+        }
+    }
+    fn due(&self, now: Instant, force: bool) -> bool {
+        let Some(since) = self.dirty_since else { return false };
+        if force {
+            return true;
+        }
+        now.saturating_duration_since(since) >= CACHE_SETTLE && self.last_saved.is_none_or(|t| now.saturating_duration_since(t) >= CACHE_MIN_GAP)
+    }
+    fn accept_payload(&mut self, bytes: &[u8], now: Instant) -> bool {
+        let hash = fnv1a_64(bytes);
+        self.dirty_since = None;
+        if self.last_hash == Some(hash) {
+            return false;
+        }
+        self.last_saved = Some(now);
+        self.last_hash = Some(hash);
+        true
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct CachedIcon {
@@ -1099,7 +1159,7 @@ fn restore_cached(
     }
     out
 }
-fn save_cache(icons: &[Icon]) {
+fn save_cache_scheduled(icons: &[Icon], schedule: &mut CacheSchedule, now: Instant) {
     let self_pid = std::process::id();
     let entries: Vec<CachedIcon> = icons
         .iter()
@@ -1125,12 +1185,17 @@ fn save_cache(icons: &[Icon]) {
             })
         })
         .collect();
-    let _ = smooth_core::store::write_atomic(&cache_path(), &encode_cache(&entries));
+    let bytes = encode_cache(&entries);
+    if schedule.accept_payload(&bytes, now) {
+        let _ = smooth_core::store::write_atomic(&cache_path(), &bytes);
+    }
 }
-fn load_cache() -> Vec<Icon> {
-    let Ok(bytes) = std::fs::read(cache_path()) else { return vec![] };
-    let Some(entries) = decode_cache(&bytes) else { return vec![] };
-    restore_cached(entries, std::process::id(), |h| unsafe { IsWindow(Some(hwnd(h))).as_bool() }, window_pid, crate::util::process_path, fallback_icon)
+fn load_cache() -> (Vec<Icon>, Option<u64>) {
+    let Ok(bytes) = std::fs::read(cache_path()) else { return (vec![], None) };
+    let hash = fnv1a_64(&bytes);
+    let Some(entries) = decode_cache(&bytes) else { return (vec![], None) };
+    let icons = restore_cached(entries, std::process::id(), |h| unsafe { IsWindow(Some(hwnd(h))).as_bool() }, window_pid, crate::util::process_path, fallback_icon);
+    (icons, Some(hash))
 }
 
 /// Tell the icon's owner what happened to it, which depends on the version it asked for.
@@ -1533,5 +1598,28 @@ mod tests {
         assert!(!should_post_taskbar_created(300, 50, 99, false, true, &skip), "elevated target from medium main");
         assert!(should_post_taskbar_created(300, 50, 99, true, true, &skip), "elevated target from elevated process");
         assert!(should_post_taskbar_created(300, 42, 99, false, false, &skip), "normal unknown app");
+    }
+    #[test]
+    fn cache_schedule_skips_unchanged_and_debounces_bursts() {
+        let t0 = Instant::now();
+        let mut s = CacheSchedule::default();
+        assert!(!s.due(t0, false) && !s.due(t0, true), "clean cache never writes");
+
+        s.mark_dirty(t0);
+        assert!(!s.due(t0 + Duration::from_secs(4), false), "waits for settle window");
+        assert!(s.due(t0 + CACHE_SETTLE, false), "writes once settled");
+        assert!(s.accept_payload(b"v1", t0 + CACHE_SETTLE));
+        assert!(!s.due(t0 + Duration::from_secs(60), false), "clears dirty after write");
+
+        // Rapid change right after save waits for CACHE_MIN_GAP unless forced.
+        s.mark_dirty(t0 + Duration::from_secs(6));
+        assert!(!s.due(t0 + Duration::from_secs(20), false));
+        assert!(s.due(t0 + Duration::from_secs(20), true), "force flushes on exit");
+        assert!(s.due(t0 + CACHE_SETTLE + CACHE_MIN_GAP, false));
+
+        // Identical payload hash skips the disk write.
+        assert!(!s.accept_payload(b"v1", t0 + CACHE_SETTLE + CACHE_MIN_GAP));
+        s.mark_dirty(t0 + Duration::from_secs(40));
+        assert!(s.accept_payload(b"v2", t0 + Duration::from_secs(45)));
     }
 }

@@ -12,7 +12,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 | Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
 | Tag upstream tham chiếu | `v0.7.1` (commit `0b93af7`) — thư mục `..\smooth` (**strictly read-only**) |
 | Bản WinDrift cũ tham chiếu | `v0.6.2` (commit `eb0a292`) — thư mục `.\previous` (**strictly read-only**, chỉ để đối chiếu UX/logic/config) |
-| Phiên bản WinDrift hiện tại | `0.7.0` (nhánh `main`, tag `v0.7.0` — gồm bản vá `2663e84`) |
+| Phiên bản WinDrift hiện tại | `0.7.0` (nhánh `main`, tag `v0.7.0` — gồm bản vá Show Desktop / Virtual Desktop `2663e84` và bản vá tối ưu phần cứng / SSD longevity) |
 
 > **Quy tắc bắt buộc:** Cả `D:\Programing\Rust\smooth` và `D:\Programing\Rust\WinDrift\previous` đều là **read-only** đối với agent — tuyệt đối không chỉnh sửa.
 
@@ -29,6 +29,12 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 7. **Phase 6 (`a7d34a5`)**: Nâng cấp thông báo: parser `<input>`/`<action>`/`scenario`/`silent`, `Cmd::Invoke` (`INotificationActivationCallback`), `What::NoteReply(u32)` panel trả lời nổi (giữ nguyên corner card `What::Note` của Smooth `0.7.1`), `Menu::NoteSelect`, nút hành động gọn trên Pill, ghim `incomingCall`/`alarm`/`reminder`, `alerts.only_windrift` (`IQuietHoursSettings` + `quiet.txt`), `alerts.sound` (`windows_silenced()`), vuốt tắt 4 cạnh (`Grab::ToastSwipe`), giữ nguyên bản vá polling `e5fe98a` và click Electron `ffea01f`.
 8. **Phase 7 (`f0d260f`)**: Home polish (`Tab::Notes` đầu tiên, `Act::MediaDismiss`, lịch 3 cấp), `crates/core/src/start_cat.rs` (`AppsAs::Category`), `search.start_pins_expanded`, 5 tab lọc Search (`Tab`), mở rộng `PAGES`, `quick_local`, `Lock dock layout` gắn `bar.locked`, `PreviewOrder`, menu chuột phải `StatusBattery` / `StatusNetwork` / `StatusClock`, cập nhật `CHANGELOG.md` / `README.md`.
 9. **Bản vá `v0.7.0` (`2663e84`)**: Sửa lỗi **Show Desktop** làm dock kẹt hiện không tự ẩn (`AllowSetForegroundWindow(ASFW_ANY)`, bỏ qua `HSHELL_FLASH` giả trong cửa sổ 800ms, hẹn `Tick::Look` 400ms, luôn xóa `attention` cho cả `h` và `front`), sửa lỗi **Virtual Desktop** đảo thứ tự danh sách app (thứ tự riêng theo GUID desktop, đồng bộ vị trí pin toàn cục qua `sync_pins`, giữ `win_order`/`opened`/`known_owner` bằng `wins::exists`, luôn bật `desks::watch` và đọc đồng bộ `desks::current()`), và bổ sung `gh release edit` vào `.github/workflows/release.yml` để cập nhật cả release notes khi đẩy lại tag.
+10. **Bản vá `v0.7.0` — Tối ưu tuổi thọ phần cứng (Hardware Longevity)**:
+    - `crates/platform/src/tray.rs`: Thay ghi đè `tray_cache.bin` vô điều kiện mỗi 2s bằng `CacheSchedule` (chỉ đánh dấu bẩn khi icon thực sự đổi, chờ lắng `5s`, giãn tối thiểu `30s` giữa hai lần ghi, chống ghi trùng bằng hash FNV-1a, seed hash từ file đã nạp, và flush khi thoát trong `WM_DESTROY`).
+    - `crates/core/src/downloads.rs` & `crates/platform/src/downloads.rs`: Chấm dứt copy lặp lại file `History`/`places.sqlite` (tối đa 64 MB + 16 MB WAL) mỗi 1,5s bằng cách ưu tiên truy vấn SQLite read-only trực tiếp (chỉ fallback copy tạm khi DB bị khóa), cache theo dấu vết `(len, mtime)` của DB/`-wal` (`DbStamp`), chỉ hỏi lại DB khi còn thiếu tên/dung lượng (`Tracker::needs_hints_for`), tăng backoff lên `3s`, dọn `dl_probe.db` sót lại khi khởi động, và bỏ qua file tạm cũ/treo quá `120s` (`STALE_PARTIAL_SECS`).
+    - `crates/shell/src/app.rs`: Giãn chu kỳ lưu `screen.json` nền từ `60s` lên `300s` (5 phút), vẫn lưu đầy đủ khi thoát/tắt máy (`Ev::Ending` / `leave()`).
+    - `crates/platform/src/gpu.rs`: Tách `should_query_celsius(...)` để không vô tình gọi `D3DKMTQueryAdapterInfo` đánh thức dGPU phụ đang ngủ khi `wanted` ở chế độ tự động.
+    - `crates/platform/src/stats.rs`: Cache truy vấn dung lượng/nhãn ổ đĩa cố định `15s` (`DISK_TTL`, làm mới ngay nếu danh sách ký tự ổ thay đổi) để nhẹ hơn cho HDD phụ, trong khi vẫn giữ cập nhật `% hoạt động` thời gian thực.
 
 ---
 
@@ -156,6 +162,12 @@ Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà s
    - `crates/shell/src/state.rs`: giữ `desk_orders`, `active_desk`, `known_owner`.
    - `crates/shell/src/app.rs`: giữ `desks::watch` luôn bật trong `demand()`, dọn GUID đã đóng và hẹn `Tick::Windows` trong `Msg::Desks`, đọc đồng bộ `desks::current()` + hoán đổi `st.order` theo GUID desktop + giữ `win_order`/`opened`/`known_owner` bằng `wins::exists` + gọi `sync_pins` trước `arrange_keeping` trong `windows()`.
    - `.github/workflows/release.yml`: giữ `gh release edit "$TAG" --title "WinDrift ${TAG#v}" --notes-file out/notes.md` bên cạnh `gh release upload ... --clobber` trong nhánh release đã tồn tại.
+9. **Bảo vệ tuổi thọ SSD/HDD & GPU rời (Hardware Longevity)**:
+   - `crates/platform/src/tray.rs`: giữ `CacheSchedule` (`CACHE_SETTLE = 5s`, `CACHE_MIN_GAP = 30s`, `fnv1a_64`), chỉ gọi `mark_dirty` khi danh sách icon đổi, không ghi vô điều kiện trong `WM_TIMER`, và flush khi bẩn trong `WM_DESTROY`; giữ test `cache_schedule_skips_unchanged_and_debounces_bursts`.
+   - `crates/core/src/downloads.rs` & `crates/platform/src/downloads.rs`: giữ `STALE_PARTIAL_SECS = 120`, `Tracker::needs_hints_for`, lọc `RECENT_SECS` cho cả file tạm trong `snapshot_dirs`, ưu tiên query SQLite read-only trực tiếp trước `copy_shared` fallback, cache `DbStamp` + `DB_POLL_MS = 3000`, dọn `dl_probe.db` khi startup, cùng 2 test `stale_partial_file_is_ignored_until_it_resumes` và `needs_hints_stops_once_metadata_is_resolved`.
+   - `crates/shell/src/app.rs`: giữ chu kỳ lưu `screen_time` là `300_000` ms (5 phút).
+   - `crates/platform/src/gpu.rs`: giữ `should_query_celsius(...)` không đánh thức dGPU phụ đang ngủ, kèm test `sleeping_secondary_gpu_is_not_queried_for_temperature`.
+   - `crates/platform/src/stats.rs`: giữ `DISK_TTL = 15s` cache `disks_cache`/`disks_at` và xóa cache trong `rest()` / khi `!ask.disks`.
 
 ---
 

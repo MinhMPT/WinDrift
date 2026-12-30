@@ -55,6 +55,10 @@ fn cards() -> Vec<(u64, Card)> {
             .collect()
     }
 }
+fn should_query_celsius(celsius: bool, shown: Option<u64>, first: Option<u64>, sleeps: impl FnOnce(u64) -> bool) -> bool {
+    celsius && shown.is_some_and(|id| Some(id) == first || !sleeps(id))
+}
+
 fn celsius(id: u64) -> Option<f32> {
     unsafe {
         let mut card = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: luid(id), ..Default::default() };
@@ -115,7 +119,7 @@ impl Cards {
         self.shown = wanted.or(busiest);
         // Asking wakes a card up. The one with the main screen is awake anyway.
         let first = all.first().map(|c| c.0);
-        let celsius = celsius && (wanted.is_none() || wanted == first || wanted.is_some_and(|id| !self.choice.sleeps(id)));
+        let celsius = should_query_celsius(celsius, self.shown, first, |id| self.choice.sleeps(id));
         all.sort_by_key(|c| Some(c.0) != self.shown);
         all.into_iter()
             .map(|(id, c, (_, own, shared), load)| {
@@ -134,6 +138,14 @@ impl Cards {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+    #[test]
+    fn sleeping_secondary_gpu_is_not_queried_for_temperature() {
+        assert!(should_query_celsius(true, Some(1), Some(1), |_| true), "primary GPU is awake anyway");
+        assert!(should_query_celsius(true, Some(2), Some(1), |_| false), "active secondary GPU is queried");
+        assert!(!should_query_celsius(true, Some(2), Some(1), |_| true), "sleeping secondary GPU stays asleep");
+        assert!(!should_query_celsius(false, Some(1), Some(1), |_| false), "temperature disabled");
+        assert!(!should_query_celsius(true, None, Some(1), |_| false), "no selected GPU");
+    }
     #[test]
     #[ignore = "measures this computer, which has to draw something meanwhile"]
     fn the_first_reading_after_a_pause_says_something() {

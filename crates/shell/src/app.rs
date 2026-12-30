@@ -2792,7 +2792,7 @@ impl App {
             let id = self.used.0.clone();
             self.st.screen.add(self.st.today(), &id, secs);
             self.unsaved.screen = true;
-            self.after(Tick::Save, 60_000);
+            self.after(Tick::Save, 300_000);
             self.dirty |= topic::SCREEN;
         }
     }
