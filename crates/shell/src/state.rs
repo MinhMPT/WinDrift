@@ -707,6 +707,12 @@ pub struct State {
     /// It runs without a window, but with an icon in the notification area.
     pub in_tray: bool,
     pub order: Vec<String>,
+    /// Per-virtual-desktop app order keyed by desktop GUID (excluding the active desktop held in `order`).
+    pub desk_orders: HashMap<String, Vec<String>>,
+    /// GUID of the virtual desktop whose arrangement is currently in `order`.
+    pub active_desk: String,
+    /// Last known app id for every live window across all virtual desktops.
+    pub known_owner: HashMap<isize, String>,
     pub taskbar_pins: Vec<String>,
     /// The same pins as Windows keeps them.
     pub shortcuts: Vec<smooth_core::tasks::Shortcut>,
@@ -954,6 +960,9 @@ impl State {
             jumps: vec![],
             in_tray: false,
             order: vec![],
+            desk_orders: Default::default(),
+            active_desk: String::new(),
+            known_owner: Default::default(),
             taskbar_pins: vec![],
             shortcuts: vec![],
             icons: Default::default(),

@@ -80,8 +80,12 @@ impl App {
     }
     pub fn show_desktop(&mut self) {
         self.close(false);
+        self.desktop_at = Some(Instant::now());
         if !taskbar::toggle_desktop() {
             smooth_platform::keys::show_desktop();
+        }
+        if self.revealed.is_some() {
+            self.after(Tick::Look, 400);
         }
     }
     /// Does something with the virtual desktops, or says that Windows did not take it.

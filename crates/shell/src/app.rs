@@ -15,7 +15,7 @@ use smooth_core::agents::{Agent, Maker, Phase};
 use smooth_core::blink::{Blinks, REST};
 use smooth_core::color::Color;
 use smooth_core::config::{
-    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Scrolling, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
+    Agents, AppsAs, AppsOn, Backing, Config, Corner, DiskShows, Edge, Glass, GpuShows, Hide, Island, MotionSpeed, MotionStyle, Showing, Shows, StartButton, Symbol, TellOn, Theme, Tile,
 };
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::{comma, pair, tr};
@@ -402,6 +402,7 @@ pub struct App {
     /// The last notification shown, and when.
     said: (String, Instant),
     last_sound: Option<Instant>,
+    pub desktop_at: Option<Instant>,
     raise_guard: RaiseGuard,
     /// How many times in a row the screens could not be set up.
     failed: u32,
@@ -583,6 +584,7 @@ impl App {
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
             last_sound: None,
+            desktop_at: None,
             raise_guard: RaiseGuard::default(),
             failed: 0,
             unpainted: 0,
@@ -867,9 +869,7 @@ impl App {
             self.cancel(Tick::Line);
         }
         self.sings = sings;
-        if self.st.cfg.bar.zone(Island::Desktops).is_none() && self.st.cfg.bar.scrolling != Scrolling::Desktops {
-            self.to.desks = None;
-        } else if self.to.desks.is_none() {
+        if self.to.desks.is_none() {
             self.to.desks = os::desks::watch(self.link.post(Msg::Desks));
         }
         // The second hand: a running timer, or a song that is being looked at.
@@ -1389,7 +1389,9 @@ impl App {
             return;
         }
         if code == FLASH {
-            if h != self.st.active && self.st.attention.insert(h) {
+            let foreground = wins::foreground();
+            let fg_root = wins::root_owner(foreground);
+            if should_record_flash(h, self.st.active, foreground, fg_root, self.desktop_at, Instant::now()) && self.st.attention.insert(h) {
                 self.dirty |= topic::APPS;
                 if let Some(id) = self.st.owner.get(&h).cloned() {
                     self.poke(&self.st.icon_of(&id, h), Poke::Hop(LEAP));
@@ -1570,10 +1572,12 @@ impl App {
         // A window can belong to another one and still have a place of its own in the list.
         let own = self.st.wins.iter().any(|w| w.hwnd == front);
         smooth_core::tasks::used(&mut self.recent, if own { front } else { h });
+        if self.st.attention.remove(&h) | self.st.attention.remove(&front) {
+            self.dirty |= topic::APPS;
+        }
         if self.st.active != h {
             self.screen_time();
             self.st.active = h;
-            self.st.attention.remove(&h);
             if let Some(id) = self.st.owner.get(&h) {
                 self.st.blinking.remove(id);
                 let id_owned = id.clone();
@@ -1733,8 +1737,15 @@ impl App {
             Msg::Keyboard(now) if self.to.keyboard.is_some() => self.typed_with(now),
             Msg::Keyboard(_) => {}
             Msg::Desks(d) => {
+                let switched = d.active_id() != self.st.desks.active_id();
                 self.st.desks = d;
+                if self.st.desks.all.iter().any(|x| !x.id.is_empty()) {
+                    self.st.desk_orders.retain(|id, _| self.st.desks.all.iter().any(|x| x.id == *id));
+                }
                 self.dirty |= topic::APPS;
+                if switched {
+                    self.after(Tick::Windows, 40);
+                }
             }
             Msg::Notes(e) => self.notes(e),
             Msg::Tray(e) => self.tray(e),
@@ -2469,7 +2480,26 @@ impl App {
     pub fn windows(&mut self) {
         let (on_bar, in_switcher) = wins::all_desktops();
         let all = self.lister.list(on_bar || in_switcher);
+        let desks = os::desks::current();
         let st = &mut self.st;
+        if desks != st.desks {
+            st.desks = desks;
+            if st.desks.all.iter().any(|x| !x.id.is_empty()) {
+                st.desk_orders.retain(|id, _| st.desks.all.iter().any(|x| x.id == *id));
+            }
+        }
+        let desk_id = st.desks.active_id().to_string();
+        if !desk_id.is_empty() && desk_id != st.active_desk {
+            if !st.active_desk.is_empty() {
+                let prev = std::mem::replace(&mut st.active_desk, desk_id.clone());
+                let saved = std::mem::take(&mut st.order);
+                st.desk_orders.insert(prev, saved);
+                st.order = st.desk_orders.remove(&desk_id).unwrap_or_default();
+            } else {
+                // First real desktop GUID seen: adopt current st.order as this desktop's order.
+                st.active_desk = desk_id;
+            }
+        }
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let shared = shared(&st.apps);
         let pins = st.pins().to_vec();
@@ -2504,8 +2534,8 @@ impl App {
             }
         }
         let list: Vec<wins::Win> = all.into_iter().filter(|(w, aside)| smooth_core::tasks::shown(&owner[&w.hwnd], *aside, &st.cfg.bar.always_show)).map(|w| w.0).collect();
-        // Maintain first-seen order for PreviewOrder::Opened.
-        st.win_order.retain(|h| list.iter().any(|w| w.hwnd == *h));
+        // Maintain first-seen order for PreviewOrder::Opened across virtual desktop switches.
+        st.win_order.retain(|h| list.iter().any(|w| w.hwnd == *h) || wins::exists(*h));
         for w in &list {
             if !st.win_order.contains(&w.hwnd) {
                 st.win_order.push(w.hwnd);
@@ -2513,6 +2543,10 @@ impl App {
         }
         // From here on the others do not exist.
         owner.retain(|h, _| list.iter().any(|w| w.hwnd == *h));
+        st.known_owner.retain(|h, _| owner.contains_key(h) || wins::exists(*h));
+        for (h, id) in &owner {
+            st.known_owner.insert(*h, id.clone());
+        }
         st.away = list.iter().map(|w| w.hwnd).filter(|h| !on_bar && wins::elsewhere(*h)).collect();
         let pairs: Vec<(isize, String)> = list.iter().filter(|w| !st.away.contains(&w.hwnd)).map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
@@ -2521,7 +2555,8 @@ impl App {
             smooth_core::tasks::pins_first(&mut st.order, &pins);
             self.pins_were.clone_from(&pins);
         }
-        let mut tasks = smooth_core::tasks::arrange(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps);
+        smooth_core::tasks::sync_pins(&mut st.order, &pins);
+        let mut tasks = smooth_core::tasks::arrange_keeping(&mut st.order, &pins, &pairs, &st.cfg.bar.hidden_apps, |id| st.known_owner.values().any(|o| o == id));
         if st.cfg.bar.recent > 0 {
             for t in smooth_core::tasks::opened(&tasks, &st.tasks) {
                 st.closed.retain(|c| *c != t.id);
@@ -2544,7 +2579,7 @@ impl App {
             self.dirty |= topic::VIEW;
         }
         st.attention.retain(|h| owner.contains_key(h));
-        st.opened.retain(|h| owner.contains_key(h));
+        st.opened.retain(|h| owner.contains_key(h) || wins::exists(*h));
         // Older windows are at the back.
         let new: Vec<isize> = list.iter().rev().map(|w| w.hwnd).filter(|h| !st.opened.contains(h)).collect();
         st.opened.extend(new);
@@ -3980,6 +4015,11 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 }
 
 const SOUND_COOLDOWN: Duration = Duration::from_secs(1);
+const SHOW_DESKTOP_FLASH_COOLDOWN: Duration = Duration::from_millis(800);
+
+fn should_record_flash(h: isize, active: isize, foreground: isize, fg_root: isize, desktop_at: Option<Instant>, now: Instant) -> bool {
+    h != active && h != foreground && h != fg_root && desktop_at.is_none_or(|t| now.saturating_duration_since(t) >= SHOW_DESKTOP_FLASH_COOLDOWN)
+}
 
 fn should_play_sound(enabled: bool, quiet: bool, game: bool, silent: bool, windows_played: bool, last: Option<Instant>, now: Instant) -> bool {
     enabled && !quiet && !game && !silent && !windows_played && last.is_none_or(|t| now.saturating_duration_since(t) >= SOUND_COOLDOWN)
@@ -4119,5 +4159,18 @@ mod tests {
         assert!(!g.allow_reactive(t0 + Duration::from_millis(1860)));
         g.reset();
         assert!(g.allow_reactive(t0 + Duration::from_millis(1865)));
+    }
+
+    #[test]
+    fn flash_is_ignored_for_active_window_and_during_show_desktop() {
+        let now = Instant::now();
+        let just_shown = now.checked_sub(Duration::from_millis(250));
+        let long_after = now.checked_sub(Duration::from_millis(900));
+        assert!(should_record_flash(10, 20, 30, 40, None, now));
+        assert!(should_record_flash(10, 20, 30, 40, long_after, now));
+        assert!(!should_record_flash(10, 20, 30, 40, just_shown, now));
+        assert!(!should_record_flash(20, 20, 30, 40, None, now));
+        assert!(!should_record_flash(30, 20, 30, 40, None, now));
+        assert!(!should_record_flash(40, 20, 30, 40, None, now));
     }
 }

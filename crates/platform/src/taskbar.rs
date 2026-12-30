@@ -55,6 +55,8 @@ fn command(bar: HWND, id: usize) -> bool {
 }
 /// Hide all windows, or bring back those that were hidden. Explorer keeps track of them.
 pub fn toggle_desktop() -> bool {
+    // Allow Explorer and restored windows to reclaim foreground even when WinDrift held focus.
+    let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
     explorer_bars().first().is_some_and(|b| command(*b, SHOW_DESKTOP))
 }
 /// Close the Start menu of Windows. The same would open it, so only for when it is open.

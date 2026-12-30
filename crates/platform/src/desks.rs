@@ -30,6 +30,12 @@ impl Default for Desks {
         Self { all: vec![Desk::default()], shown: 0 }
     }
 }
+impl Desks {
+    /// The GUID of the currently shown virtual desktop, or empty if unknown.
+    pub fn active_id(&self) -> &str {
+        self.all.get(self.shown).map_or("", |d| d.id.as_str())
+    }
+}
 
 fn guid(b: &[u8; 16]) -> String {
     let (a, b, c, d) = (u32::from_le_bytes([b[0], b[1], b[2], b[3]]), u16::from_le_bytes([b[4], b[5]]), u16::from_le_bytes([b[6], b[7]]), &b[8..]);
@@ -49,6 +55,10 @@ fn read() -> Desks {
     let bytes = |name| util::reg_bytes(HKEY_CURRENT_USER, PLACE, name).unwrap_or_default();
     let name = |id: &str| util::reg_text(HKEY_CURRENT_USER, &format!(r"{PLACE}\Desktops\{id}"), "Name").unwrap_or_default().trim().into();
     sort_out(&bytes("VirtualDesktopIDs"), &bytes("CurrentVirtualDesktop"), name)
+}
+/// Read the current virtual desktops synchronously from the registry.
+pub fn current() -> Desks {
+    read()
 }
 
 struct Event(HANDLE);
@@ -147,6 +157,8 @@ mod tests {
         assert_eq!((d.all.len(), d.shown), (2, 1));
         assert_eq!(sort_out(&one, &[], name).shown, 0);
         assert_eq!(sort_out(&[], &two, name), Desks::default(), "nobody has made a second one yet");
+        assert_eq!(d.active_id(), "{C8342140-4CF0-47D0-A2B2-6CA1170EB886}");
+        assert_eq!(Desks::default().active_id(), "");
     }
     #[test]
     fn watching_ends_when_nobody_cares() {

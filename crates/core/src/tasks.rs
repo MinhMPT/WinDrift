@@ -13,8 +13,14 @@ pub struct Task {
 /// `order` is the user's arrangement and survives between calls; new apps go to its end.
 /// `windows` are `(window, app id)`, front to back.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
+    arrange_keeping(order, pins, windows, hidden, |_| false)
+}
+
+/// Like `arrange`, but entries where `keep(id)` is true stay in `order` without producing a button
+/// when they have no windows on the current desktop.
+pub fn arrange_keeping(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String], keep: impl Fn(&str) -> bool) -> Vec<Task> {
     let mut seen = std::collections::HashSet::new();
-    order.retain(|id| (pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
+    order.retain(|id| (pins.contains(id) || windows.iter().any(|w| w.1 == *id) || keep(id)) && seen.insert(id.clone()));
     for p in pins {
         if !order.contains(p) {
             // After the pin before it, so that pins keep their order when nothing was moved.
@@ -29,7 +35,21 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
             order.push(id.clone());
         }
     }
-    order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+    order
+        .iter()
+        .filter(|id| !hidden.contains(id) && (pins.contains(id) || windows.iter().any(|w| w.1 == **id)))
+        .map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) })
+        .collect()
+}
+
+/// Reorder pinned items inside `order` to match the global `pins` order, keeping unpinned apps in place.
+pub fn sync_pins(order: &mut [String], pins: &[String]) {
+    let slots: Vec<usize> = order.iter().enumerate().filter_map(|(i, id)| pins.contains(id).then_some(i)).collect();
+    let mut pinned: Vec<String> = slots.iter().map(|&i| order[i].clone()).collect();
+    pinned.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
+    for (slot, id) in slots.into_iter().zip(pinned) {
+        order[slot] = id;
+    }
 }
 
 /// Why a window that could have a place on the taskbar has none.
@@ -589,6 +609,29 @@ mod tests {
         let t = arrange(&mut o, &s(&["a", "c", "b"]), &w[..2], &[]);
         assert_eq!(ids(&t), "xacb");
         assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
+    }
+    #[test]
+    fn sync_pins_reorders_pins_without_moving_unpinned_apps() {
+        let mut o = s(&["a", "x", "b", "y", "c"]);
+        sync_pins(&mut o, &s(&["c", "a", "b"]));
+        assert_eq!(o, s(&["c", "x", "a", "y", "b"]));
+    }
+    #[test]
+    fn arrange_keeping_retains_transiently_hidden_unpinned_apps() {
+        let mut o = s(&["a", "y", "b", "x"]);
+        let pins = s(&["a", "b"]);
+        // Windows transiently absent (e.g. DWM cloak/registry race): keep them in order without phantom buttons.
+        let t = arrange_keeping(&mut o, &pins, &[], &[], |id| id == "x" || id == "y");
+        assert_eq!(ids(&t), "ab");
+        assert_eq!(o, s(&["a", "y", "b", "x"]));
+        // When windows reappear, their exact prior order is restored.
+        let w = [(1, "x".to_string()), (2, "y".into())];
+        let t = arrange_keeping(&mut o, &pins, &w, &[], |id| id == "x" || id == "y");
+        assert_eq!(ids(&t), "aybx");
+        // Once keep returns false and an app has no windows, it is pruned.
+        let t = arrange_keeping(&mut o, &pins, &w[..1], &[], |_| false);
+        assert_eq!(ids(&t), "abx");
+        assert_eq!(o, s(&["a", "b", "x"]));
     }
     #[test]
     fn a_screen_with_only_its_own_windows() {

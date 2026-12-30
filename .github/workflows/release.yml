@@ -84,6 +84,7 @@ jobs:
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" out/windrift*.exe out/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "WinDrift ${TAG#v}" --notes-file out/notes.md
           else
             gh release create "$TAG" out/windrift*.exe out/SHA256SUMS.txt --verify-tag --title "WinDrift ${TAG#v}" --notes-file out/notes.md
             echo new=true >> "$GITHUB_OUTPUT"

@@ -26,6 +26,9 @@ What is under a version here becomes the text of its release, and what the progr
 
 - **Elevated Key Hook & UAC Delegation**: Split-privilege `--key-hook` helper covering all 19 Smooth 0.7.1 key variants and 12 flags, with fixed UAC launch & delegation and restored click-through windows.
 - **Shell & Z-Order Reliability**: Detached Explorer COM launches (`IShellWindows`), tray icon cache (`tray_cache.bin`) & UIPI forwarding, Z-order `RaiseGuard` protection, and fixed `TaskbarCreated` deadlock.
+- **Show Desktop Auto-Hide & Virtual Desktop Ordering (v0.7.0 Patch)**:
+  - Fixed dock staying stuck visible after using **Show Desktop** (`taskbar::toggle_desktop()` now grants `AllowSetForegroundWindow(ASFW_ANY)`, `App` suppresses spurious `HSHELL_FLASH` alerts during the Show Desktop transition window, schedules `Tick::Look` to re-check departure promptly, and `activated()` always clears attention for both `root_owner(front)` and `front`).
+  - Fixed app list order getting scrambled when switching between virtual desktops (per-desktop app order keyed by Windows Virtual Desktop GUID, global pinned order reconciled in-place via `tasks::sync_pins`, preserved `win_order`/`opened` and `known_owner` across desktop switches, continuous `desks::watch`, and synchronous `desks::current()` reads in `windows()`).
 - **Seamless v0.6.2 Compatibility**: Full `config.toml` compatibility when upgrading from v0.6.2.
 - **Brand, Docs & i18n**: Updated gradient WinDrift logo, synced `README.md` branding / Tech Stack / Privacy documentation, and refreshed `en` & `vi` catalogs (including accentless Vietnamese search & OTP hints).
 
