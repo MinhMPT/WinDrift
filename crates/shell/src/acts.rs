@@ -566,6 +566,8 @@ impl App {
                     self.local_queue.clear();
                     self.st.local_active = false;
                     self.st.local_track = None;
+                    self.st.local_cover = None;
+                    self.st.local_index = None;
                     self.st.media_dismissed = None;
                     let smtc = self.st.smtc_track.clone();
                     self.track(smtc);
@@ -580,6 +582,44 @@ impl App {
                 self.close(false);
                 jobs::choose_audio(&self.link);
             }
+            Act::PickMusicFolder => {
+                self.close(false);
+                jobs::choose_music_folder(&self.link);
+            }
+            Act::LocalToggle => {
+                if let Some((pos, at, playing)) = self.st.local_track.as_mut().map(|t| {
+                    (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                    (t.position, t.at, t.playing)
+                }) {
+                    if self.st.is_local_media() {
+                        if let Some(active) = &mut self.st.track {
+                            (active.position, active.at, active.playing) = (pos, at, playing);
+                        }
+                    }
+                    self.local_player.toggle();
+                    self.dirty |= topic::MEDIA | topic::VIEW;
+                } else if !self.st.local_library.is_empty() {
+                    self.play_local_index(0);
+                }
+            }
+            Act::LocalPrev => {
+                if self.st.local_track.as_ref().is_some_and(|t| t.now() > 3.0) || !self.local_queue.can_prev() {
+                    if let Some(t) = self.st.local_track.as_mut() {
+                        (t.position, t.at) = (0.0, Instant::now());
+                    }
+                    if self.st.is_local_media() {
+                        if let Some(active) = self.st.track.as_mut() {
+                            (active.position, active.at) = (0.0, Instant::now());
+                        }
+                    }
+                    self.local_player.seek(0.0);
+                    self.dirty |= topic::MEDIA | topic::VIEW;
+                } else {
+                    self.local_step(-1);
+                }
+            }
+            Act::LocalNext => self.local_step(1),
+            Act::LocalPlayIndex(idx) => self.play_local_index(idx),
             Act::LocalMute => {
                 let muted = !self.st.local_muted;
                 self.st.local_muted = muted;

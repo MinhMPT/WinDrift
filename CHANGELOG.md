@@ -2,6 +2,29 @@
 
 What is under a version here becomes the text of its release, and what the program shows before it updates.
 
+## 0.7.2
+
+### New
+
+- **Dedicated Local Music Island (`Island::Music`)**:
+  - Compact static music-note icon on the bar (off by default — enable and arrange under *Settings → Islands*). Lights up in the accent color with a subtle indicator dot while local audio is playing, with left-click only to toggle the popup (no scroll-wheel actions or marquee clutter).
+  - Isolated popup controlling only the built-in local player (never interferes with Spotify/Edge SMTC): top control card with `Local Music` badge, cover/icon, title/artist, circular `Prev / Play-Pause / Next` buttons, and inline seek bar; scrollable `Local · N` track list scanned lazily (1 level) only when opening the popup; bottom `Mute` + volume slider + `%` readout.
+  - Remembers the selected music folder (`home.player_folder`) and volume/mute state (`home.player_volume`, `home.player_muted`); stops cleanly after the final track without auto-looping, keeping zero background threads/DLLs when idle.
+
+### Changed
+
+- **Point Screenshots Directly to Original Files in `Pictures\Screenshots`**:
+  - When a screenshot is captured from the clipboard, WinDrift now looks up the matching recent `.png` in Windows' `FOLDERID_Screenshots` folder (supporting OneDrive redirection and ignoring alpha-channel differences between `CF_DIB` and PNG) and references it directly instead of duplicating it into `%LOCALAPPDATA%\WinDrift\stash\`. Falls back to `stash/` only when no matching original file exists.
+  - Deleting, clearing, or expiring Stash entries always clears RAM preview/big icon caches for external paths while strictly never deleting files outside `stash/`. Shows a clean missing-file notice if the user moved or deleted the original screenshot outside WinDrift.
+  - Added a direct image-decode fallback in `icons::load` for `"preview:"` so freshly saved external PNG screenshots render thumbnails immediately.
+
+### Fixed
+
+- **Safe Window Closing & `End task` Confirmation**:
+  - `wins::close` now grants `AllowSetForegroundWindow(pid)` before posting `WM_SYSCOMMAND` + `SC_CLOSE`, allowing minimized/background apps to surface unsaved-changes confirmation dialogs just like Windows Taskbar/Alt+Tab.
+  - `App::close_window` no longer optimistically removes windows from `st.wins` or Alt+Tab before Windows confirms the window closed, so apps displaying *"Save changes?"* remain reachable.
+  - Right-click `End task` in `Menu::App` now opens a confirmation menu (`Menu::EndApp`) warning that unsaved data will be lost before calling `TerminateProcess`.
+
 ## 0.7.1
 
 ### New

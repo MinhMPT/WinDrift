@@ -12,7 +12,7 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 | Repo fork (origin) | `https://github.com/MinhMPT/WinDrift` |
 | Tag upstream tham chiếu | `v0.7.1` (commit `0b93af7`) — thư mục `..\smooth` (**strictly read-only**) |
 | Mốc WinDrift cũ tham chiếu | `v0.6.2` (commit `eb0a292` trong lịch sử git) |
-| Phiên bản WinDrift hiện tại | `0.7.1` (nhánh `main`, tag `v0.7.1` — gồm trình phát nhạc Mini nội bộ, đại tu Menu Copy `456px` 1 cột & giữ sạch Win+V, trên nền bản vá Show Desktop / Virtual Desktop và tối ưu phần cứng / SSD longevity của `0.7.0`) |
+| Phiên bản WinDrift hiện tại | `0.7.2` (nhánh `main`, tag `v0.7.2` — trỏ thẳng file gốc `Pictures\Screenshots`, chuẩn hóa nút đóng cửa sổ & xác nhận `End task`, Island phát nhạc cục bộ riêng `Island::Music`, trên nền `v0.7.1` và các bản vá `v0.7.0`) |
 
 > **Quy tắc bắt buộc:** Thư mục `D:\Programing\Rust\smooth` là **read-only** đối với agent — tuyệt đối không chỉnh sửa.
 
@@ -38,6 +38,10 @@ Tài liệu này theo dõi phiên bản **Smooth** chính thức làm mốc tham
 11. **Phát hành `v0.7.1` — Trình phát nhạc Mini nội bộ & Đại tu Menu Copy**:
     - **Trình phát nhạc Mini nội bộ (Zero external crates)**: `crates/core/src/player.rs` (`Queue`, `ScrubGate`, lọc đuôi nhạc, duyệt thư mục 1 cấp), `crates/platform/src/player.rs` (nạp động lười `mfplat.dll`/`mfreadwrite.dll` qua `LoadLibraryExW`, WASAPI Shared event-driven `IAudioClient`, fade ramp 8 ms, tự giải phóng khi pause `20s`, phục hồi khi đổi thiết bị đầu ra, metadata & cover `≤128×128`), tích hợp nút mở trên bảng Home / thẻ Media / `Menu::Bar` và kéo-thả file/thư mục nhạc lên Pill hoặc Home/Player.
     - **Đại tu Menu Copy (`What::Clips`) & Giữ sạch Win+V**: thu gọn bằng đúng bảng Home (`456px`) dạng 1 cột (lưới `Pictures` 3 cột), di chuột chỉ bóng mờ kiểu Alt+Tab (gỡ `point_clip()` ở cả hover và wheel), nhấp lần 1 chọn / nhấp lần 2 dán (`Act::ClipSelect`), giữ nguyên thứ tự theo lượt dùng (bỏ `keep()` trong `paste()`/`copy_item()`), thêm mũi tên lên/xuống trên từng mục (`Stash::move_item`, `Act::StashMove`, `Alt+↑`/`Alt+↓`, `Menu::Stash`), và ghi tạm qua `clipboard::write_transient` (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory = 0`, `CanUploadToCloudClipboard = 0`) để không chèn trùng vào lịch sử Win+V của Windows.
+12. **Phát hành `v0.7.2` — Hoàn thiện Mục 7 (Screenshot file gốc, Đóng cửa sổ an toàn & `Island::Music`)**:
+    - **Trỏ thẳng screenshot tới file gốc `Pictures\Screenshots`**: `util::screenshots_dir()` (`FOLDERID_Screenshots` hỗ trợ chuyển hướng OneDrive), `jobs::find_matching_screenshot` đối chiếu kích thước & hash RGB bỏ qua alpha (chờ ngắn `[0, 80, 160, 250] ms` trên luồng nền), không ghi bản sao vào `stash/` khi khớp bản gốc; `clips::remove_if_in_stash` tuyệt đối không xóa file ngoài `stash/` nhưng vẫn dọn cache RAM `preview:`/`big:`; thêm fallback `image::load` trong `icons::load` và kiểm tra file tồn tại khi `draw_on`/`take_out`.
+    - **Chuẩn hóa đóng cửa sổ an toàn & xác nhận `End task`**: `wins::close` cấp `AllowSetForegroundWindow(pid)` trước `WM_SYSCOMMAND`/`SC_CLOSE`, `App::close_window` bỏ xóa lạc quan khỏi `st.wins`/Alt+Tab để hộp thoại *"Save changes?"* luôn giữ được cửa sổ, và `Menu::EndApp` xác nhận trước khi `TerminateProcess` trong menu chuột phải App.
+    - **Island phát nhạc cục bộ riêng (`Island::Music`)**: icon nốt nhạc tĩnh gọn trên thanh bar (mặc định tắt, chỉ chuột trái mở/đóng, chặn lăn chuột, đổi màu accent + chấm nhỏ khi đang phát); popup độc lập `views/music.rs` (`380×480`) tách biệt khỏi SMTC (`st.local_cover`, `st.local_library`, `st.local_index`), quét lười 1 cấp `home.player_folder` khi mở popup, thanh kéo tua `Slide::LocalSeek` + `Mute`/`Slide::LocalVolume`, tự dừng ở bài cuối không lặp.
 
 ---
 
@@ -179,6 +183,19 @@ Mỗi lần merge/rebase từ upstream `fursonek/smooth`, **bắt buộc** rà s
     - `crates/shell/src/views/clips.rs`: giữ chiều rộng `super::home::W` (`456px`), bố cục 1 cột (lưới ảnh `COLS = 3`), `s.glow = Some(radius)`, `Act::ClipSelect`, nút mũi tên lên/xuống (`ARROWS = 26.0`) trên từng dòng, và test `clipboard_menu_matches_home_panel_width`.
     - `crates/shell/src/input.rs`: **không** gọi lại `point_clip()` khi di chuột hoặc cuộn wheel.
     - `crates/shell/src/clips.rs` & `crates/core/src/stash.rs`: giữ `Stash::move_item`/`can_move` (không vượt biên `Kept`/`Recent`), **không** gọi `self.keep(k)` trong `paste()`/`copy_item()`, và giữ `clipboard::write_transient(...)` trong `put()`.
+12. **Screenshot trỏ thẳng file gốc & An toàn xóa (`v0.7.2`)**:
+    - `crates/platform/src/util.rs`: giữ `screenshots_dir()` ưu tiên `FOLDERID_Screenshots`.
+    - `crates/shell/src/jobs.rs`: giữ `rgb_hash` (bỏ qua alpha) và `find_matching_screenshot` (tối đa 5 ứng viên `.png` mới nhất trong `15s`), kèm test `matches_recent_original_screenshot_without_copying_to_stash`.
+    - `crates/shell/src/clips.rs`: giữ `remove_if_in_stash` (chỉ xóa trong `stash/`, luôn dọn RAM cache `preview:`/`big:` cho mọi đường dẫn) và kiểm tra file tồn tại ở `draw_on`/`take_out`, kèm test `forget_pictures_never_deletes_external_screenshot_files`.
+    - `crates/shell/src/icons.rs`: giữ fallback `image::load(p, 256)` cho `"preview:"`.
+13. **Đóng cửa sổ an toàn & xác nhận `End task` (`v0.7.2`)**:
+    - `crates/platform/src/wins.rs`: `close(h)` gọi `AllowSetForegroundWindow(pid)` trước `WM_SYSCOMMAND`/`SC_CLOSE` (không gọi `TerminateProcess`).
+    - `crates/shell/src/input.rs`: `close_window(h)` **không** xóa lạc quan khỏi `st.wins`/`switch_all` — chờ `Tick::Windows`/`Msg::Windows`.
+    - `crates/shell/src/views/menu.rs` & `state.rs`: giữ `Menu::EndApp` xác nhận trước `Act::EndTask`.
+14. **Island phát nhạc cục bộ riêng `Island::Music` (`v0.7.2`)**:
+    - `crates/core/src/config.rs`: `Island::Music` mặc định **tắt** (không nằm trong `Bar::default()`), giữ `home.player_folder` trong `stays` của `views/settings.rs`, kèm test `music_island_is_off_by_default_and_persists_player_folder`.
+    - `crates/shell/src/views/bar.rs` & `input.rs`: icon tĩnh `g::MUSIC` gọn `H × H`, chặn lăn chuột trên `Island::Music`, hỗ trợ kéo-thả `Load::Audio`.
+    - `crates/shell/src/views/music.rs`: tách biệt hoàn toàn khỏi SMTC (`st.local_track`/`local_cover`/`local_library`/`local_index`), quét lười 1 cấp chỉ khi mở popup, dừng ở bài cuối không lặp.
 
 ---
 
@@ -236,3 +253,33 @@ Thiết kế và triển khai theo hướng **zero external crates** (dùng tr�
 - [x] **Phase B — Platform backend (`crates/platform/src/player.rs`)**: nạp động lười `IMFSourceReader` + WASAPI event-driven `IAudioClient` + soft fade `8 ms` + tự giải phóng sau `20s` pause + metadata/cover `≤128×128` + unit tests.
 - [x] **Phase C — Tích hợp UI (`crates/shell`)**: nối vào `state.rs`, `app.rs`, `acts.rs`, `input.rs`, `drop.rs`, `pick.rs`, `jobs.rs`, `views/home.rs`, `views/bar.rs`, `views/menu.rs`, và i18n `vi.txt`.
 - [x] **Phase D — Kiểm chứng thực tế**: đo dung lượng (`+37.5 KB`), xác nhận PE import không chứa `mfplat.dll` / `mfreadwrite.dll` / `vcruntime140`, pass toàn bộ `fmt` / `clippy` / `test` (`821 passed`).
+
+---
+
+## 7. Danh sách TODO sửa lỗi & tối ưu (`v0.7.2` — **Hoàn thành**)
+
+- [x] **Trỏ thẳng ảnh chụp màn hình tới file gốc trong `Pictures\Screenshots` (không nhân bản vào `stash/`)** — **Hoàn thành (`v0.7.2`)**:
+  - `crates/platform/src/util.rs::screenshots_dir()`: dùng `SHGetKnownFolderPath(&FOLDERID_Screenshots, KF_FLAG_DEFAULT, None)` (hỗ trợ OneDrive redirect), fallback `FOLDERID_Pictures\Screenshots` → `%USERPROFILE%\Pictures\Screenshots`.
+  - `crates/shell/src/jobs.rs`: thêm `rgb_hash` (bỏ qua kênh alpha để khớp `CF_DIB` ↔ PNG) và `find_matching_screenshot` (top 5 `.png` mới nhất trong `15s`, thử lại `[0, 80, 160, 250] ms` trên luồng nền `"clipboard"`). Nếu khớp → trả `StashKind::Image(đường_dẫn_gốc)` không ghi bản sao vào `stash/`; nếu không → fallback lưu `stash/` như cũ.
+  - `crates/shell/src/clips.rs`: tách `remove_if_in_stash` để **tuyệt đối không bao giờ xóa file gốc** ngoài `stash/` khi xóa/clear/hết hạn, nhưng luôn giải phóng cache RAM `preview:`/`big:`; kiểm tra tồn tại file ở `draw_on`/`take_out`.
+  - `crates/shell/src/icons.rs`: thêm fallback `image::load(p, 256)` cho `"preview:"` để ảnh screenshot vừa lưu luôn hiện thumbnail ngay lập tức.
+  - Unit tests: `matches_recent_original_screenshot_without_copying_to_stash`, `forget_pictures_never_deletes_external_screenshot_files`.
+- [x] **Kiểm tra & chuẩn hóa hành vi nút đóng ứng dụng trong Alt+Tab và hover preview theo đúng mặc định Windows (tránh mất dữ liệu chưa lưu)** — **Hoàn thành (`v0.7.2`)**:
+  - `crates/platform/src/wins.rs::close`: cấp `AllowSetForegroundWindow(pid)` trước khi gửi `PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0)` để hộp thoại *"Save changes?"* từ app thu nhỏ/ẩn nổi lên bình thường; không gọi `TerminateProcess`.
+  - `crates/shell/src/input.rs::close_window`: gỡ xóa lạc quan (`wins.retain` + `unlist`) khỏi Alt+Tab — chỉ gỡ khi Windows xác nhận cửa sổ đã thực sự đóng qua `Tick::Windows` (`150 ms`) / `Msg::Windows`.
+  - `crates/shell/src/views/menu.rs` & `state.rs`: thêm `Menu::EndApp` xác nhận trước `Act::EndTask` (`"End {}?"` / `"What is not saved in it is lost"`).
+- [x] **Thêm Island phát nhạc cục bộ riêng (`Island::Music` — icon tĩnh trên bar, popup kiểu Media card + danh sách + volume)** — **Hoàn thành (`v0.7.2`)**:
+  - `crates/core/src/config.rs` & `views/settings.rs`: thêm `Island::Music` (`"music"`, **mặc định tắt**, bật và kéo vị trí tại *Settings → Islands*) và `home.player_folder` (nằm trong `stays`).
+  - `crates/shell/src/views/bar.rs` & `input.rs`: icon `g::MUSIC` tĩnh gọn `H × H` (đổi màu accent + chấm nhỏ khi đang phát), chỉ chuột trái mở/đóng popup, chặn lăn chuột trên icon, nhận kéo-thả `Load::Audio`.
+  - `crates/shell/src/views/music.rs` (`380×480`): tách biệt hoàn toàn khỏi SMTC (`local_track`, `local_cover`, `local_library`, `local_index`); gồm thẻ điều khiển (`Local Music` badge, ảnh bìa/icon, 3 nút tròn `Prev`/`Play-Pause`/`Next`, thanh kéo tua `Slide::LocalSeek`), danh sách cuộn `Local · N` (quét lười 1 cấp chỉ khi mở popup hoặc đổi thư mục qua `pick::folder()`), và thanh đáy `Mute` + `Slide::LocalVolume` + `%`.
+  - Hàng đợi `Queue` dừng hẳn ở bài cuối (không tự lặp), giữ nguyên cơ chế `0` thread / `0` DLL MF khi rảnh, tự thả sau `20s` pause, `0 byte` ghi SSD khi phát/tua.
+  - Unit tests: `music_island_is_off_by_default_and_persists_player_folder`, `queue_navigates_within_bounds` (kiểm tra dừng ở bài cuối), `music_popup_size_fits_standard_and_narrow_screens`, `music_popup_renders_empty_and_library_states`.
+
+### Kết quả kiểm chứng phát hành (`v0.7.2`)
+
+| Tiêu chí | Kết quả đo thực tế | Đánh giá |
+|---|---|---|
+| Dung lượng binary | `4,062,720` → **`4,085,248` bytes** (**`+22,528` bytes / `+22.0 KB`** so với `v0.7.1`), **0 crate ngoài** | Đạt |
+| SHA-256 | `8c5fa9f7fc5de932b12dac8dd927b07b0c8a2c90f36d3f1ff00e694bd32ff055` | Đạt |
+| Import tĩnh PE | Không có `mfplat.dll`, không có `mfreadwrite.dll`, không có `vcruntime140` | Đạt |
+| Kiểm thử tự động | `cargo fmt --all --check` sạch, `clippy --all-targets -- -D warnings` sạch, `cargo test --workspace --locked` **826 passed, 0 failed** (8 ignored) | Đạt |

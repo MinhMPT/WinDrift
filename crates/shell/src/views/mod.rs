@@ -5,6 +5,7 @@ pub mod downloads;
 pub mod home;
 pub mod marks;
 pub mod menu;
+pub mod music;
 pub mod note;
 pub mod quick;
 pub mod settings;
@@ -79,6 +80,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::End(p)) => menu::ending(st, p),
+        What::Menu(Menu::EndApp(id)) => tr("End {}?").replace("{}", &st.app_name(id)),
         What::Menu(Menu::Reset(p)) => settings::reset(*p).0.into(),
         What::Menu(Menu::Keyboard) => tr("Keyboard language").into(),
         What::Menu(Menu::Desktops) => tr("Virtual desktops").into(),
@@ -110,6 +112,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
+        What::Island(I::Music) => MEDIA | VIEW,
+        What::Widget(I::Music) => MEDIA | SOUND | ICONS | VIEW,
         What::Widget(_) => VIEW,
         What::Home => MEDIA | SOUND | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Player => MEDIA | SOUND | ICONS | VIEW,

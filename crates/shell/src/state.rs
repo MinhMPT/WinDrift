@@ -139,6 +139,8 @@ pub enum Menu {
     /// One from the list of those that take the most, and the question before it is ended. The list may look different by then.
     Program(os::stats::Process),
     End(os::stats::Process),
+    /// Confirmation before terminating an app from its dock right-click menu.
+    EndApp(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,6 +231,7 @@ pub enum Slide {
     Brightness(isize),
     App(String),
     Seek,
+    LocalSeek,
     LocalVolume,
     Tint,
     Shadows,
@@ -383,8 +386,15 @@ pub enum Act {
     DownloadsClear,
     CopyCode,
     MediaDismiss,
-    /// Open file dialog to pick local audio files for the built-in mini player.
+    /// Open file dialog to pick local audio files for the built-in mini music player.
     OpenMusic,
+    /// Open folder dialog to select a local music folder for the Music island.
+    PickMusicFolder,
+    /// Toggle play/pause on the built-in local player (independent of SMTC).
+    LocalToggle,
+    LocalPrev,
+    LocalNext,
+    LocalPlayIndex(usize),
     /// Toggle mute for the built-in local mini player.
     LocalMute,
     Day(Date),
@@ -733,6 +743,9 @@ pub struct State {
     pub smtc_track: Option<os::media::Track>,
     /// Latest track reported by the built-in local mini music player.
     pub local_track: Option<os::media::Track>,
+    pub local_cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
+    pub local_library: Vec<std::path::PathBuf>,
+    pub local_index: Option<usize>,
     pub local_active: bool,
     pub local_volume: f32,
     pub local_muted: bool,
@@ -988,6 +1001,9 @@ impl State {
             track: None,
             smtc_track: None,
             local_track: None,
+            local_cover: None,
+            local_library: vec![],
+            local_index: None,
             local_active: false,
             local_volume,
             local_muted,

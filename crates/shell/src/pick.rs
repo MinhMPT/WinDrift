@@ -34,6 +34,18 @@ pub fn picture() -> Option<String> {
 pub fn program() -> Option<String> {
     ask(&FileOpenDialog, tr("Programs"), w!("*.exe"), PCWSTR::null())
 }
+/// Choose a folder containing local audio files.
+pub fn folder() -> Option<String> {
+    unsafe {
+        CoUninitialize();
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        let opts = d.GetOptions().ok()?;
+        d.SetOptions(opts | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST).ok()?;
+        d.Show(None).ok()?;
+        d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
+    }
+}
 /// Choose one or more local audio files for the built-in mini music player.
 pub fn audio() -> Vec<String> {
     unsafe {

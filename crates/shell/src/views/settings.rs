@@ -328,6 +328,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
+        Island::Music => tr("Music"),
         Island::ShowDesktop => tr("Show desktop"),
     }
 }
@@ -1517,6 +1518,7 @@ mod tests {
             "home.calendar_expanded",
             "home.player_volume",
             "home.player_muted",
+            "home.player_folder",
             "weather.town",
             "feeds.github",
             "feeds.calendars",

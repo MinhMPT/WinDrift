@@ -879,7 +879,7 @@ impl App {
         }
         // The second hand: a running timer, or a song that is being looked at.
         let card = self.music_card();
-        let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
+        let playing = self.st.track.as_ref().is_some_and(|t| t.playing) || self.panel() == Some(&What::Widget(Island::Music)) && self.st.local_track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
             let ms = left.subsec_millis() as u64;
@@ -1605,9 +1605,11 @@ impl App {
         if files.is_empty() {
             return;
         }
-        self.local_queue.load(files, 0);
+        self.local_queue.load(files.clone(), 0);
         let Some(first) = self.local_queue.current().map(std::path::Path::to_path_buf) else { return };
         let (can_prev, can_next) = (self.local_queue.can_prev(), self.local_queue.can_next());
+        self.st.local_library = files;
+        self.st.local_index = Some(0);
         self.st.local_active = true;
         self.st.media_dismissed = None;
         self.cancel(Tick::Song);
@@ -1616,10 +1618,24 @@ impl App {
         self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
     }
 
+    pub fn play_local_index(&mut self, idx: usize) {
+        let Some(path) = self.st.local_library.get(idx).cloned() else { return };
+        self.local_queue.load(self.st.local_library.clone(), idx);
+        let (can_prev, can_next) = (self.local_queue.can_prev(), self.local_queue.can_next());
+        self.st.local_index = Some(idx);
+        self.st.local_active = true;
+        self.st.media_dismissed = None;
+        self.cancel(Tick::Song);
+        self.next_track = None;
+        self.local_player.open(path, can_prev, can_next);
+        self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
+    }
+
     pub fn local_step(&mut self, delta: isize) {
         let target = if delta > 0 { self.local_queue.advance() } else { self.local_queue.prev() }.map(std::path::Path::to_path_buf);
         if let Some(path) = target {
             let (can_prev, can_next) = (self.local_queue.can_prev(), self.local_queue.can_next());
+            self.st.local_index = Some(self.local_queue.index);
             self.st.media_dismissed = None;
             self.local_player.open(path, can_prev, can_next);
             self.dirty |= topic::MEDIA | topic::PILL | topic::VIEW;
@@ -1685,7 +1701,16 @@ impl App {
                 }
             }
             Msg::LocalTrack(t) => {
+                match t.as_ref().and_then(|t| t.cover.as_ref()) {
+                    Some(p) if st.local_cover.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(&c.0, p)) => {}
+                    Some(p) => {
+                        let tint = smooth_core::color::accent(&p.rgba());
+                        st.local_cover = Some((p.clone(), Bitmap::new(p.w, p.h, p.bgra.clone()), tint));
+                    }
+                    None => st.local_cover = None,
+                }
                 st.local_track = t.clone();
+                self.dirty |= topic::MEDIA | topic::VIEW;
                 if st.local_active {
                     self.cancel(Tick::Song);
                     self.track(t);
@@ -1697,6 +1722,17 @@ impl App {
                 }
             }
             Msg::ChosenAudio(paths) => self.open_local_music(paths),
+            Msg::ChosenMusicFolder(folder) => {
+                let save = folder.clone();
+                self.set(move |c| c.home.player_folder = save.clone());
+                jobs::scan_music_folder(&self.link, folder);
+            }
+            Msg::LocalLibrary(files) => {
+                let current = self.local_queue.current().map(std::path::Path::to_path_buf);
+                self.st.local_index = current.as_ref().and_then(|cur| files.iter().position(|p| p == cur));
+                self.st.local_library = files;
+                self.dirty |= topic::VIEW;
+            }
             Msg::Songs(key, found) => {
                 if found.is_some() {
                     self.songs.insert(key, found);
@@ -3041,6 +3077,11 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Weather => self.st.forecast = 0,
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
+            What::Widget(Island::Music) => {
+                if !self.st.cfg.home.player_folder.is_empty() {
+                    jobs::scan_music_folder(&self.link, self.st.cfg.home.player_folder.clone());
+                }
+            }
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;

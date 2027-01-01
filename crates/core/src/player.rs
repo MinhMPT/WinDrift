@@ -193,6 +193,10 @@ mod tests {
         assert_eq!(q.prev(), Some(Path::new("a.mp3")));
         assert!(!q.can_prev() && q.can_next());
         assert_eq!(q.prev(), None);
+        assert_eq!(q.advance(), Some(Path::new("b.flac")));
+        assert_eq!(q.advance(), Some(Path::new("c.wav")));
+        assert_eq!(q.advance(), None, "must stop after the last track without looping");
+        assert_eq!(q.current(), Some(Path::new("c.wav")));
         q.clear();
         assert!(q.is_empty() && q.index == 0);
     }

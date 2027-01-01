@@ -79,6 +79,19 @@ pub fn sweep(stash: &Stash) {
     });
 }
 
+/// Delete `path` (and its empty hash subdirectory) ONLY if it lives under our `stash/` directory.
+/// External files (such as original screenshots in `Pictures\Screenshots`) are never deleted.
+fn remove_if_in_stash(ours: &std::path::Path, path: &std::path::Path) -> bool {
+    if !path.starts_with(ours) {
+        return false;
+    }
+    let _ = std::fs::remove_file(path);
+    if let Some(dir) = path.parent().filter(|d| *d != ours) {
+        let _ = std::fs::remove_dir(dir);
+    }
+    true
+}
+
 impl App {
     /// Is this text to be on the list?
     fn remembers(&self, t: &str) -> bool {
@@ -136,17 +149,12 @@ impl App {
     pub fn forget_pictures(&mut self, gone: Vec<String>) {
         let ours = file("stash");
         for p in gone {
-            let path = std::path::Path::new(&p);
-            if path.starts_with(&ours) {
+            {
                 let mut icons = self.st.icons.borrow_mut();
                 icons.remove(&format!("preview:{p}"));
                 icons.remove(&format!("{BIG}{p}"));
-                let _ = std::fs::remove_file(path);
-                // Its folder goes with it; one that is not empty stays by itself.
-                if let Some(dir) = path.parent().filter(|d| *d != ours) {
-                    let _ = std::fs::remove_dir(dir);
-                }
             }
+            let _ = remove_if_in_stash(&ours, std::path::Path::new(&p));
         }
         if self.st.shot.is_some_and(|s| self.st.stash.get(s.id).is_none()) {
             self.drop_shot();
@@ -495,6 +503,10 @@ impl App {
         aumid.starts_with(SNIPPING) && self.shots.recent(Instant::now())
     }
     pub fn draw_on(&mut self, path: String) {
+        if !std::path::Path::new(&path).exists() {
+            self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
+            return;
+        }
         self.expect();
         self.close(false);
         self.drop_shot();
@@ -508,6 +520,12 @@ impl App {
 
     pub fn take_out(&mut self, id: u64, scale: f32) {
         let Some(item) = self.st.stash.get(id).cloned() else { return };
+        if let StashKind::Image(p) = &item.kind {
+            if !std::path::Path::new(p).exists() {
+                self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
+                return;
+            }
+        }
         let load = match &item.kind {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Load::Text(t.clone()),
             StashKind::Files(f) => Load::Files(f.clone()),
@@ -613,5 +631,31 @@ impl App {
             }
         }
         self.aside();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn forget_pictures_never_deletes_external_screenshot_files() {
+        let base = std::env::temp_dir().join(format!("windrift-forget-ext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let ours = base.join("stash");
+        let hash_dir = ours.join("0123456789abcdef");
+        let ext_dir = base.join("Screenshots");
+        std::fs::create_dir_all(&hash_dir).unwrap();
+        std::fs::create_dir_all(&ext_dir).unwrap();
+        let internal = hash_dir.join("shot.png");
+        let external = ext_dir.join("orig.png");
+        std::fs::write(&internal, b"internal").unwrap();
+        std::fs::write(&external, b"external").unwrap();
+
+        assert!(remove_if_in_stash(&ours, &internal));
+        assert!(!internal.exists() && !hash_dir.exists());
+        assert!(!remove_if_in_stash(&ours, &external));
+        assert!(external.exists(), "external screenshot must never be deleted");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -531,6 +531,10 @@ fn beside(all: &[crate::util::Monitor], from: isize, right: bool) -> Option<&cra
 }
 pub fn close(h: isize) {
     unsafe {
+        let p = pid(hwnd(h));
+        if p != 0 {
+            let _ = AllowSetForegroundWindow(p);
+        }
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
     }
 }

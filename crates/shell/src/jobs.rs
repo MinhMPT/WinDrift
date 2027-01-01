@@ -51,6 +51,8 @@ pub enum Msg {
     LocalTrack(Option<os::media::Track>),
     LocalEnded,
     ChosenAudio(Vec<String>),
+    ChosenMusicFolder(String),
+    LocalLibrary(Vec<PathBuf>),
     Players(Vec<os::media::Player>),
     /// Recordings of the song with that key; `None` if nobody answered.
     Songs(String, Option<Vec<Song>>),
@@ -249,11 +251,82 @@ pub fn bring(link: &Link, pictures: Vec<Vec<u8>>, text: Option<String>) {
         link.send(Msg::Brought(pictures.iter().filter_map(one).collect(), text));
     });
 }
+/// Hash of image dimensions and RGB channels only (ignoring alpha so CF_DIB and PNG match).
+fn rgb_hash(p: &Pixels) -> u64 {
+    let mut h = (p.w as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (p.h as u64);
+    for px in p.bgra.as_chunks::<4>().0 {
+        let rgb = u32::from_le_bytes([px[0], px[1], px[2], 0]) as u64;
+        h = (h.rotate_left(5) ^ rgb).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    h
+}
+
+/// Find a recent `.png` in `dir` matching `(target_w, target_h, target_hash)`.
+/// Checks at most the 5 newest candidates within `max_age` of `now` (allowing up to 2s clock skew ahead).
+fn find_matching_screenshot(
+    dir: &Path,
+    target_w: u32,
+    target_h: u32,
+    target_hash: u64,
+    now: std::time::SystemTime,
+    max_age: Duration,
+    decode: impl Fn(&Path) -> Option<(u32, u32, u64)>,
+) -> Option<(PathBuf, u64)> {
+    let mut cands: Vec<(std::time::SystemTime, PathBuf, u64)> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("png")) {
+                return None;
+            }
+            let meta = e.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            let mtime = meta.modified().ok()?;
+            let recent = match now.duration_since(mtime) {
+                Ok(age) => age <= max_age,
+                Err(err) => err.duration() <= Duration::from_secs(2),
+            };
+            recent.then_some((mtime, p, meta.len()))
+        })
+        .collect();
+    cands.sort_by_key(|a| std::cmp::Reverse(a.0));
+    for (_, path, bytes) in cands.into_iter().take(5) {
+        if let Some((w, h, hash)) = decode(&path) {
+            if w == target_w && h == target_h && hash == target_hash {
+                return Some((path, bytes));
+            }
+        }
+    }
+    None
+}
+
 /// The longer side of a picture that is looked at closely.
 pub const BIG: u32 = 720;
-/// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
-/// folder of its own.
+/// Save a picture that was copied. Screenshots saved by Windows into `Pictures\Screenshots` are
+/// referenced directly instead of duplicated into `stash/`.
 fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
+    let k = (BIG as f32 / p.w.max(p.h) as f32).min(1.0);
+    let small = || shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32));
+    if shot {
+        if let Some(shots_dir) = os::util::screenshots_dir() {
+            let target_hash = rgb_hash(p);
+            for wait in [0u64, 80, 160, 250] {
+                if wait > 0 {
+                    std::thread::sleep(Duration::from_millis(wait));
+                }
+                let matched = find_matching_screenshot(&shots_dir, p.w, p.h, target_hash, std::time::SystemTime::now(), Duration::from_secs(15), |path| {
+                    let px = os::image::load(&path.to_string_lossy(), 0).ok()?;
+                    Some((px.w, px.h, rgb_hash(&px)))
+                });
+                if let Some((orig, bytes)) = matched {
+                    return Some(Copied { picture: Some(Picture { w: p.w, h: p.h, bytes, shot: true }), small: small(), kind: StashKind::Image(orig.to_string_lossy().into_owned()) });
+                }
+            }
+        }
+    }
     let dir = data_dir().join("stash");
     // The same picture gets the same name, so copying it twice keeps it once.
     let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
@@ -275,12 +348,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
             n
         }
     };
-    let k = (BIG as f32 / p.w.max(p.h) as f32).min(1.0);
-    Some(Copied {
-        picture: Some(Picture { w: p.w, h: p.h, bytes: bytes as u64, shot }),
-        small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
-        kind: StashKind::Image(path.to_string_lossy().into_owned()),
-    })
+    Some(Copied { picture: Some(Picture { w: p.w, h: p.h, bytes: bytes as u64, shot }), small: small(), kind: StashKind::Image(path.to_string_lossy().into_owned()) })
 }
 
 pub fn reads(link: &Link) {
@@ -942,6 +1010,23 @@ pub fn choose_audio(link: &Link) {
         }
     });
 }
+/// Let the user choose a folder containing local music files.
+pub fn choose_music_folder(link: &Link) {
+    let link = link.clone();
+    thread("music-folder", move || {
+        if let Some(dir) = crate::pick::folder() {
+            link.send(Msg::ChosenMusicFolder(dir));
+        }
+    });
+}
+/// Shallow 1-level scan of a chosen music folder (runs only when the popup is opened or folder changes).
+pub fn scan_music_folder(link: &Link, folder: String) {
+    let link = link.clone();
+    thread("music-scan", move || {
+        let files = smooth_core::player::collect_audio_paths(&[PathBuf::from(folder)]);
+        link.send(Msg::LocalLibrary(files));
+    });
+}
 
 /// Let the user choose a picture for an app.
 pub fn choose_icon(link: &Link, id: String) {
@@ -1040,6 +1125,35 @@ mod tests {
             "c".into()
         });
         assert_eq!(text, "c");
+    }
+    #[test]
+    fn matches_recent_original_screenshot_without_copying_to_stash() {
+        let dir = std::env::temp_dir().join(format!("windrift-shots-match-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = std::time::SystemTime::now();
+        let old = dir.join("old.png");
+        let other = dir.join("other.png");
+        let good = dir.join("good.png");
+        let txt = dir.join("note.txt");
+        for f in [&old, &other, &good, &txt] {
+            std::fs::write(f, b"12345").unwrap();
+        }
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(now - Duration::from_secs(60)).unwrap();
+        std::fs::File::options().write(true).open(&other).unwrap().set_modified(now - Duration::from_secs(2)).unwrap();
+        std::fs::File::options().write(true).open(&good).unwrap().set_modified(now - Duration::from_secs(1)).unwrap();
+
+        let p_a = Pixels { w: 2, h: 1, bgra: vec![10, 20, 30, 255, 40, 50, 60, 255] };
+        let p_b = Pixels { w: 2, h: 1, bgra: vec![10, 20, 30, 128, 40, 50, 60, 0] };
+        assert_eq!(rgb_hash(&p_a), rgb_hash(&p_b), "alpha channel differences are ignored");
+
+        let target_hash = rgb_hash(&p_a);
+        let found = find_matching_screenshot(&dir, 2, 1, target_hash, now, Duration::from_secs(15), |path| match path.file_name().and_then(|n| n.to_str()) {
+            Some("good.png") | Some("old.png") => Some((2, 1, target_hash)),
+            _ => Some((2, 1, target_hash ^ 1)),
+        });
+        assert_eq!(found, Some((good, 5)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn antigravity_surface_detection_and_json_override() {

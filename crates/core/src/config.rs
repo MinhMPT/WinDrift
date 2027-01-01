@@ -240,6 +240,7 @@ pub enum Island {
     Github,
     ScreenTime,
     Wallpaper,
+    Music,
     Tray,
     Desktops,
     ShowDesktop,
@@ -259,6 +260,7 @@ impl Island {
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
+        Island::Music,
         Island::Tray,
         Island::Desktops,
         Island::ShowDesktop,
@@ -984,6 +986,8 @@ pub struct Home {
     pub player_volume: f32,
     /// Remembered mute state for the built-in local mini music player.
     pub player_muted: bool,
+    /// Remembered folder path scanned lazily when opening the local Music island popup.
+    pub player_folder: String,
     pub focus_minutes: i64,
     /// The break that starts by itself afterwards; 0 for none.
     pub break_minutes: i64,
@@ -1288,6 +1292,7 @@ impl Default for Home {
             calendar_expanded: false,
             player_volume: 0.8,
             player_muted: false,
+            player_folder: String::new(),
             focus_minutes: 25,
             break_minutes: 0,
             timers: [5, 15],
@@ -1852,6 +1857,23 @@ mod tests {
         let old = Config::parse("[bar]\norder = ['show-desktop', 'status', 'pill', 'apps']").bar;
         assert_eq!((old.order[0], old.right.len()), (ShowDesktop, 0));
         assert_eq!(Config::parse("[bar]\nright = []\norder = ['status', 'pill', 'apps', 'show-desktop']").bar.order[3], ShowDesktop);
+    }
+    #[test]
+    fn music_island_is_off_by_default_and_persists_player_folder() {
+        let cfg = Config::default();
+        assert_eq!(cfg.bar.zone(Island::Music), None);
+        assert!(cfg.home.player_folder.is_empty());
+        let parsed = Config::parse(
+            r#"
+[bar]
+left = ["music"]
+
+[home]
+player_folder = "D:\\Music"
+"#,
+        );
+        assert_eq!(parsed.bar.zone(Island::Music), Some(Zone::Left));
+        assert_eq!(parsed.home.player_folder, r"D:\Music");
     }
     #[test]
     fn a_ready_made_layout_moves_what_is_there() {

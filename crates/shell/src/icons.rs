@@ -23,7 +23,7 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     // Windows cannot look into the pictures that were copied.
     let ours = |p, max| vault::ours(p).then(|| image::decode(&vault::read(p).ok()?, max).ok()).flatten();
     if let Some(p) = key.strip_prefix("preview:") {
-        return ours(p, 256).or_else(|| apps::preview(p, 256));
+        return ours(p, 256).or_else(|| apps::preview(p, 256)).or_else(|| image::load(p, 256).ok());
     }
     if let Some(p) = key.strip_prefix(BIG) {
         let big = crate::jobs::BIG;

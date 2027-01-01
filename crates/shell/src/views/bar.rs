@@ -151,6 +151,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
             // What was left out, and which number it is.
             i if i.meter() && (upright || st.cfg.bar.meters != Meters::Full) => Some(format!("{} · {}", s.label, s.detail)),
             Island::ScreenTime | Island::Github if upright => Some([s.label.as_str(), &s.detail].join(" · ").trim_end_matches(" · ").into()),
+            Island::Music => Some(st.local_track.as_ref().filter(|t| t.playing).map_or_else(|| tr("Music").into(), |t| t.title.clone())),
             Island::Pill if st.pill(ctx.monitor) != Pill::Idle => None,
             Island::Pill if matches!(st.cfg.pill.at_rest, AtRest::Dot | AtRest::Icon) => Some(s.label.clone()),
             Island::Pill if upright => Some(s.detail.clone()),
@@ -270,6 +271,7 @@ fn whole(st: &State, i: Island, monitor: isize) -> Option<(String, Act)> {
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Music => Some((tr("Music").into(), Act::Toggle(What::Widget(Island::Music)))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
         Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
@@ -639,6 +641,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::Desktops => return desks(f, st),
+        Island::Music => {
+            let playing = st.local_track.as_ref().is_some_and(|t| t.playing);
+            return f.add(H, |ui, r| {
+                ui.p.icon(g::MUSIC, r, 18.0, if playing { c.accent } else { c.text });
+                if playing {
+                    ui.p.circle(r.cx(), r.bottom() - 6.0, 2.2, c.accent);
+                }
+            });
+        }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Status => {
             f.gap(4.0);

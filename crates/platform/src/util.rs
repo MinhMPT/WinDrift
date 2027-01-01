@@ -62,6 +62,15 @@ pub fn data_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join(smooth_core::APP)
 }
+/// Windows Screenshots folder via `FOLDERID_Screenshots` (supports OneDrive redirection),
+/// falling back to `Pictures\Screenshots`. Returns `Some` only when the directory exists.
+pub fn screenshots_dir() -> Option<PathBuf> {
+    let known = |id: &GUID| unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) };
+    known(&FOLDERID_Screenshots)
+        .filter(|p| p.is_dir())
+        .or_else(|| known(&FOLDERID_Pictures).map(|p| p.join("Screenshots")).filter(|p| p.is_dir()))
+        .or_else(|| std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Pictures").join("Screenshots")).filter(|p| p.is_dir()))
+}
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)

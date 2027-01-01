@@ -1028,6 +1028,19 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::LocalSeek => {
+                if let Some((pos, at)) = self.st.local_track.as_mut().map(|t| {
+                    (t.position, t.at) = (t.duration * v as f64, Instant::now());
+                    (t.position, t.at)
+                }) {
+                    if self.st.is_local_media() {
+                        if let Some(active) = &mut self.st.track {
+                            (active.position, active.at) = (pos, at);
+                        }
+                    }
+                    self.dirty |= topic::MEDIA;
+                }
+            }
             Slide::LocalVolume => {
                 self.st.local_volume = v;
                 self.st.local_muted = false;
@@ -1057,6 +1070,11 @@ impl App {
                     self.local_player.seek(t.position);
                 } else {
                     let _ = self.to.media.send(smooth_platform::media::Cmd::Seek(t.position));
+                }
+            }
+            (Slide::LocalSeek, _) => {
+                if let Some(t) = &self.st.local_track {
+                    self.local_player.seek(t.position);
                 }
             }
             (Slide::LocalVolume, _) => {
@@ -1233,6 +1251,9 @@ impl App {
             _ => {}
         }
         let island = self.screens[n].surface(slot).and_then(|s| if let What::Island(i) = s.what { Some(i) } else { None });
+        if island == Some(Island::Music) {
+            return;
+        }
         let keyboard = place.and_then(|p| self.screens[n].spot(slot, p)).is_some_and(|(s, _)| matches!(s.act, Act::Open(What::Menu(Menu::Keyboard))));
         if island == Some(Island::Desktops) || island.is_some() && !keyboard && self.st.cfg.bar.scrolling == Scrolling::Desktops {
             // Down is on to the next one, as in a list.
@@ -1316,6 +1337,8 @@ impl App {
     fn stands(&self, s: &Slide) -> Option<f32> {
         match s {
             Slide::Volume => Some(self.st.sound.volume),
+            Slide::LocalVolume => Some(self.st.local_volume),
+            Slide::LocalSeek => self.st.local_track.as_ref().filter(|t| t.duration > 0.0).map(|t| (t.now() / t.duration) as f32),
             Slide::Brightness(m) => self.st.screens.iter().find(|x| x.monitor == *m).map(|x| x.level),
             Slide::App(exe) => self.st.sound.sessions.iter().find(|x| x.exe == *exe).map(|x| x.volume),
             _ => None,
@@ -2060,17 +2083,11 @@ impl App {
         self.st.pointed = None;
         self.switch_all.clear();
     }
-    /// Ask a window to close.
+    /// Ask a window to close safely; keep it listed until Windows confirms it closed
+    /// so unsaved-changes confirmation dialogs remain reachable in Alt+Tab and previews.
     pub fn close_window(&mut self, h: isize) {
         wins::close(h);
-        self.after(Tick::Windows, 200);
-        if matches!(self.panel(), Some(What::Windows(_))) {
-            // It may ask whether to save first, so its picture stays until it is really gone.
-            return;
-        }
-        self.st.wins.retain(|x| x.hwnd != h);
-        self.unlist(h);
-        self.dirty |= topic::ALL;
+        self.after(Tick::Windows, 150);
     }
     /// A window that is gone leaves the switcher too.
     pub fn unlist(&mut self, h: isize) {
@@ -2357,7 +2374,8 @@ impl App {
             return Some(Goal::Bin);
         }
         if load == Load::Audio {
-            let on_music = slot == Slot::Bar(Island::Pill) || matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Home | What::Player));
+            let on_music =
+                matches!(slot, Slot::Bar(Island::Pill | Island::Music)) || matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Home | What::Player | What::Widget(Island::Music)));
             if on_music {
                 return Some(Goal::Music);
             }
